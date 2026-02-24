@@ -24,6 +24,13 @@ logging.getLogger("transformers.generation.utils").setLevel(logging.ERROR)
 
 # Suppress Hugging Face Hub download progress bars
 os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
+
+# Load config file and env vars BEFORE importing lalo.config constants,
+# so that ``from lalo.config import X`` gets the resolved values.
+from lalo.settings import init_settings as _init_settings
+
+_resolved_settings = _init_settings()
+
 from rich.console import Console
 from rich.progress import (
     BarColumn,
@@ -1248,6 +1255,100 @@ def cache_clean(days: int, clean_all: bool):
         else:
             freed_str = f"{freed_bytes / 1024:.0f} KB"
         console.print(f"\n[green]✓[/green] Removed {removed} checkpoint(s), freed {freed_str}")
+
+
+@main.group("config")
+def config_group():
+    """Manage configuration settings."""
+
+
+@config_group.command("show")
+def config_show():
+    """
+    Show resolved configuration settings.
+
+    Displays all settings and which source they came from
+    (default, config file, or environment variable).
+
+    Examples:
+
+        lalo config show
+    """
+    table = Table(title="Resolved Settings")
+    table.add_column("Setting", style="cyan", no_wrap=True)
+    table.add_column("Value", style="white")
+    table.add_column("Source", style="yellow")
+
+    from lalo.settings import _SETTINGS_MAP
+
+    for toml_path, config_attr, _env_var, _type_name in _SETTINGS_MAP:
+        setting = _resolved_settings.get(config_attr)
+        if setting is None:
+            continue
+        value_str = str(setting.value) if setting.value is not None else "null"
+        table.add_row(toml_path, value_str, setting.source)
+
+    console.print(table)
+
+    from lalo.settings import find_config_file
+
+    config_path = find_config_file()
+    if config_path:
+        console.print(f"\n[cyan]Config file:[/cyan] {config_path}")
+    else:
+        console.print("\n[yellow]No config file found.[/yellow]")
+        console.print("[cyan]Create one with:[/cyan] lalo config init")
+
+
+@config_group.command("init")
+@click.option(
+    "--force",
+    is_flag=True,
+    default=False,
+    help="Overwrite existing config file",
+)
+@click.option(
+    "--local",
+    is_flag=True,
+    default=False,
+    help="Create lalo.toml in the current directory instead of ~/.config/lalo/",
+)
+def config_init(force: bool, local: bool):
+    """
+    Create a default configuration file.
+
+    By default creates ``~/.config/lalo/config.toml``.
+    Use ``--local`` to create ``./lalo.toml`` instead.
+
+    Examples:
+
+        lalo config init
+
+        lalo config init --local
+
+        lalo config init --force
+    """
+    from lalo.settings import get_default_config_toml
+
+    if local:
+        target = Path("lalo.toml")
+    else:
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        if xdg:
+            config_dir = Path(xdg) / "lalo"
+        else:
+            config_dir = Path.home() / ".config" / "lalo"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        target = config_dir / "config.toml"
+
+    if target.exists() and not force:
+        console.print(f"[yellow]Config file already exists:[/yellow] {target}")
+        console.print("[cyan]Use --force to overwrite.[/cyan]")
+        return
+
+    target.write_text(get_default_config_toml())
+    console.print(f"[green]✓[/green] Created config file: {target}")
+    console.print("[cyan]Edit it to customize your settings.[/cyan]")
 
 
 if __name__ == "__main__":

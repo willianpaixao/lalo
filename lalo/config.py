@@ -1,8 +1,10 @@
 """
 Configuration constants and default settings for Lalo.
-"""
 
-from typing import Any
+These values serve as compile-time defaults.  They can be overridden at
+runtime via a ``lalo.toml`` configuration file or ``LALO_*`` environment
+variables.  See ``lalo/settings.py`` for the resolution logic.
+"""
 
 # Model Configuration
 MODEL_NAME = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
@@ -14,7 +16,6 @@ USE_FLASH_ATTENTION = True
 DEFAULT_SPEAKER = "Aiden"
 DEFAULT_LANGUAGE = "Auto"
 DEFAULT_FORMAT = "mp3"
-DEFAULT_OUTPUT = "audiobook.mp3"
 
 # Audio Settings
 AUDIO_SAMPLE_RATE = 24000
@@ -123,12 +124,6 @@ SPEAKER_INFO: dict[str, dict[str, str]] = {
 
 # Get list of supported speakers
 SUPPORTED_SPEAKERS: list[str] = list(SPEAKER_INFO.keys())
-
-# TTS Generation Settings
-MAX_NEW_TOKENS: int | None = None  # Use model default (recommended)
-GENERATION_CONFIG: dict[str, Any] = {
-    # Empty by default - model uses optimal settings
-}
 
 # Text Chunking Settings
 # Optimal chunk size for Qwen3-TTS based on model architecture

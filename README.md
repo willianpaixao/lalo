@@ -575,6 +575,30 @@ Options:
   --help          Show this message and exit
 ```
 
+### `lalo config show`
+
+Show all resolved settings and which source they came from.
+
+```
+Usage: lalo config show [OPTIONS]
+
+Options:
+  --help  Show this message and exit
+```
+
+### `lalo config init`
+
+Create a default configuration file with all settings commented out.
+
+```
+Usage: lalo config init [OPTIONS]
+
+Options:
+  --force  Overwrite existing config file
+  --local  Create lalo.toml in current directory instead of ~/.config/lalo/
+  --help   Show this message and exit
+```
+
 ## Merging M4B Files
 
 If you converted a book in parts (e.g., chapters 1-10, 11-20, 21-30), you can merge them into a single M4B file while preserving all chapter markers:
@@ -609,16 +633,84 @@ If you converted a book in parts (e.g., chapters 1-10, 11-20, 21-30), you can me
 
 ## Configuration
 
-Default settings can be customized in `lalo/config.py`:
+Settings are resolved from three sources (highest priority wins):
 
-- `MODEL_NAME`: Qwen3-TTS model to use
-- `DEFAULT_SPEAKER`: Default speaker (Aiden)
-- `DEFAULT_LANGUAGE`: Default language detection mode (Auto)
-- `DEFAULT_FORMAT`: Default output format (mp3)
-- `MP3_BITRATE`: MP3 bitrate (192k)
-- `CHECKPOINT_ENABLED`: Enable automatic checkpoint/resume (default: True)
-- `CHECKPOINT_CACHE_DIR`: Cache directory override (default: `~/.cache/lalo` or `$XDG_CACHE_HOME/lalo`)
-- `CHECKPOINT_STALE_DAYS`: Days before `lalo cache clean` considers a checkpoint stale (default: 30)
+1. **CLI flags** — `--speaker Ryan`, `--format wav`, etc.
+2. **Environment variables** — `LALO_SPEAKER=Ryan`, `LALO_FORMAT=wav`, etc.
+3. **Config file** — `lalo.toml` or `~/.config/lalo/config.toml`
+4. **Defaults** — compile-time constants in `lalo/config.py`
+
+### Config File
+
+Create a config file to set persistent defaults:
+
+```bash
+# Create ~/.config/lalo/config.toml with all defaults (commented out)
+lalo config init
+
+# Or create a local lalo.toml in the current directory
+lalo config init --local
+```
+
+Example `lalo.toml`:
+
+```toml
+[model]
+device = "cuda:1"
+
+[audio]
+speaker = "Ryan"
+format = "m4b"
+mp3_bitrate = "320k"
+
+[tts]
+batch_size = 8
+
+[checkpoint]
+stale_days = 7
+```
+
+Config file search order (first found wins):
+1. `./lalo.toml` (project-local)
+2. `$XDG_CONFIG_HOME/lalo/config.toml`
+3. `~/.config/lalo/config.toml`
+
+### Environment Variables
+
+Every setting can be overridden via a `LALO_`-prefixed environment variable:
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `LALO_MODEL_NAME` | TTS model identifier | `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` |
+| `LALO_MODEL_DTYPE` | Tensor data type | `bfloat16` |
+| `LALO_MODEL_DEVICE` | GPU device | `cuda:0` |
+| `LALO_FLASH_ATTENTION` | Enable Flash Attention 2 | `true` |
+| `LALO_SPEAKER` | Default speaker voice | `Aiden` |
+| `LALO_LANGUAGE` | Default language | `Auto` |
+| `LALO_FORMAT` | Output audio format | `mp3` |
+| `LALO_SAMPLE_RATE` | Audio sample rate (Hz) | `24000` |
+| `LALO_MP3_BITRATE` | MP3 bitrate | `192k` |
+| `LALO_M4B_BITRATE` | M4B bitrate | `192k` |
+| `LALO_CHUNK_SIZE` | Max chars per TTS chunk | `2000` |
+| `LALO_BATCH_SIZE` | Chunks per GPU batch | `2` |
+| `LALO_PARALLEL` | Enable parallel processing | `true` |
+| `LALO_MAX_PARALLEL` | Max parallel chapters | (auto-detect) |
+| `LALO_CHECKPOINT` | Enable checkpoint/resume | `true` |
+| `LALO_CACHE_DIR` | Checkpoint cache directory | `~/.cache/lalo` |
+| `LALO_STALE_DAYS` | Checkpoint staleness (days) | `30` |
+
+Example:
+
+```bash
+LALO_SPEAKER=Ryan LALO_FORMAT=m4b lalo convert book.epub
+```
+
+### Inspecting Settings
+
+```bash
+# Show all resolved settings and their sources
+lalo config show
+```
 
 ## How It Works
 
