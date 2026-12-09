@@ -193,12 +193,14 @@ class _FakeWorker:
         self.delay = delay
         self.fail_on = fail_on
         self.started: list[int] = []
+        self.languages: dict[int, str] = {}
         self.worker_id = 0
         self._lock = threading.Lock()
 
     def process_chapter(self, chapter, language, speaker, instruct=None, progress_callback=None):
         with self._lock:
             self.started.append(chapter.number)
+            self.languages[chapter.number] = language
         time.sleep(self.delay)
         if chapter.number == self.fail_on:
             raise RuntimeError("chapter failed")
@@ -246,3 +248,32 @@ class TestParallelStop:
 
         assert worker.started == [1]
         assert exc_info.value.partial_results == []  # type: ignore[attr-defined]
+
+
+class TestParallelLanguages:
+    """Parallel mode used the first chapter's language for every chapter."""
+
+    def test_each_chapter_gets_its_own_language(self):
+        worker = _FakeWorker(delay=0)
+        processor = _processor_with_worker(worker)
+        chapters = [_Chapter(i) for i in range(1, 4)]
+
+        processor.process_chapters(chapters, ["English", "Portuguese", "Japanese"], "Aiden")
+
+        assert worker.languages == {1: "English", 2: "Portuguese", 3: "Japanese"}
+
+    def test_single_language_applies_to_every_chapter(self):
+        worker = _FakeWorker(delay=0)
+        processor = _processor_with_worker(worker)
+        chapters = [_Chapter(i) for i in range(1, 4)]
+
+        processor.process_chapters(chapters, "Portuguese", "Aiden")
+
+        assert worker.languages == {1: "Portuguese", 2: "Portuguese", 3: "Portuguese"}
+
+    def test_language_count_must_match_chapters(self):
+        processor = _processor_with_worker(_FakeWorker(delay=0))
+        chapters = [_Chapter(i) for i in range(1, 4)]
+
+        with pytest.raises(ValueError, match="2 languages for 3 chapters"):
+            processor.process_chapters(chapters, ["English", "Portuguese"], "Aiden")

@@ -181,6 +181,50 @@ class TestConvertMaxParallel:
         assert _RecordingProcessor.seen == [3]
 
 
+class _LanguageRecordingProcessor:
+    """Stands in for ParallelChapterProcessor: records languages, then falls back."""
+
+    languages: ClassVar[list] = []
+    actual_parallel = 2
+
+    def __init__(self, max_parallel=None, **kwargs):
+        pass
+
+    def should_use_parallel(self, num_chapters):
+        return True
+
+    def process_chapters(self, chapters, language, speaker, **kwargs):
+        # Returning nothing tells convert to run sequentially
+        _LanguageRecordingProcessor.languages.append(language)
+
+    def cleanup(self):
+        pass
+
+
+def test_parallel_auto_language_is_per_chapter(convert_env, monkeypatch):
+    """With --language auto, parallel mode used chapter 1's language for all chapters."""
+    import lalo.config
+    import lalo.parallel_processor
+
+    book = _make_book(3)
+    for chapter, chapter_language in zip(
+        book.chapters, ["English", "Portuguese", None], strict=True
+    ):
+        chapter.language = chapter_language
+    monkeypatch.setattr(cli_module, "parse_epub", lambda path: book)
+    monkeypatch.setattr(
+        lalo.parallel_processor, "ParallelChapterProcessor", _LanguageRecordingProcessor
+    )
+    monkeypatch.setattr(lalo.config, "PARALLEL_PROCESSING_ENABLED", True)
+    _LanguageRecordingProcessor.languages = []
+
+    result = _run([str(convert_env["epub"]), "--language", "auto"])
+
+    assert result.exit_code == 0, result.output
+    # A chapter with no detected language falls back to English, as in sequential mode
+    assert _LanguageRecordingProcessor.languages == [["English", "Portuguese", "English"]]
+
+
 def test_output_help_text_matches_default():
     runner = CliRunner()
     result = runner.invoke(cli_module.main, ["convert", "--help"])
