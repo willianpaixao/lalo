@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
+import structlog
 from pydub import AudioSegment
 
 from lalo.config import AUDIO_SAMPLE_RATE, M4B_BITRATE, MP3_BITRATE, SUPPORTED_FORMATS
@@ -16,6 +17,8 @@ from lalo.exceptions import (
     FFmpegNotFoundError,
     UnsupportedAudioFormatError,
 )
+
+logger = structlog.get_logger(__name__)
 
 
 class AudioManager:
@@ -95,6 +98,14 @@ class AudioManager:
         # Write WAV file
         sf.write(str(output_path), audio, sr)
 
+        file_size = output_path.stat().st_size
+        logger.info(
+            "Audio exported",
+            format="wav",
+            path=str(output_path),
+            duration_sec=round(len(audio) / sr, 2),
+            size_bytes=file_size,
+        )
         return output_path
 
     def export_mp3(
@@ -139,6 +150,15 @@ class AudioManager:
             bitrate=bitrate,
         )
 
+        file_size = output_path.stat().st_size
+        logger.info(
+            "Audio exported",
+            format="mp3",
+            path=str(output_path),
+            duration_sec=round(len(audio) / sr, 2),
+            bitrate=bitrate,
+            size_bytes=file_size,
+        )
         return output_path
 
     def export_m4b(
@@ -256,6 +276,14 @@ class AudioManager:
         temp_m4a_no_chapters.unlink()
         Path(metadata_file.name).unlink()
 
+        file_size = final_path.stat().st_size if final_path.exists() else 0
+        logger.info(
+            "Audio exported",
+            format="m4b",
+            path=str(final_path),
+            chapters=len(chapter_titles),
+            size_bytes=file_size,
+        )
         return final_path
 
     def export(

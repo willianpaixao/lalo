@@ -2,16 +2,16 @@
 TTS Engine wrapper for Qwen3-TTS integration.
 """
 
-import logging
 import re
+import time
 from collections.abc import Callable
 
 import numpy as np
+import structlog
 import torch
 from qwen_tts import Qwen3TTSModel
 
-# Suppress transformers generation warnings
-logging.getLogger("transformers.generation.utils").setLevel(logging.ERROR)
+logger = structlog.get_logger(__name__)
 
 from lalo.config import (
     AUDIO_SAMPLE_RATE,
@@ -106,11 +106,20 @@ class TTSEngine:
             model_kwargs["attn_implementation"] = "flash_attention_2"
 
         # Load model with error handling
+        load_start = time.monotonic()
         try:
             model = Qwen3TTSModel.from_pretrained(self.model_name, **model_kwargs)
         except Exception as e:
             raise TTSModelLoadError(self.model_name, e) from e
 
+        elapsed = time.monotonic() - load_start
+        logger.info(
+            "TTS model loaded",
+            model=self.model_name,
+            device=self.device,
+            dtype=self.dtype,
+            elapsed_sec=round(elapsed, 2),
+        )
         return model
 
     @staticmethod
@@ -368,5 +377,4 @@ class TTSEngine:
                 torch.cuda.synchronize(device_idx)  # type: ignore[arg-type]
         except Exception as e:
             # Log warning but don't raise - cache clearing is best-effort
-            logger = logging.getLogger(__name__)
-            logger.debug(f"Failed to clear CUDA cache: {e}")
+            logger.debug("Failed to clear CUDA cache", error=str(e))

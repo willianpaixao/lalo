@@ -15,15 +15,16 @@ are imported) to resolve settings and patch ``lalo.config`` so that
 
 from __future__ import annotations
 
-import logging
 import os
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+import structlog
+
 import lalo.config as _config_module
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # Maps TOML keys (section.key) to (config.py attribute, env var name, type).
 # "type" is one of: str, int, float, bool, optional_str, optional_int,
@@ -153,10 +154,10 @@ def load_env_vars() -> dict[str, object]:
             result[toml_path] = _parse_env_value(raw, type_name)
         except (ValueError, TypeError) as exc:
             logger.warning(
-                "Ignoring env var %s='%s': %s",
-                env_var,
-                raw,
-                exc,
+                "Ignoring invalid env var",
+                env_var=env_var,
+                value=raw,
+                error=str(exc),
             )
 
     return result
@@ -187,9 +188,13 @@ def resolve_settings() -> dict[str, SettingSource]:
     if config_path is not None:
         try:
             file_values = load_config_file(config_path)
-            logger.info("Loaded config file: %s", config_path)
+            logger.info("Config file loaded", path=str(config_path))
         except tomllib.TOMLDecodeError as exc:
-            logger.warning("Invalid config file %s: %s — using defaults", config_path, exc)
+            logger.warning(
+                "Invalid config file, using defaults",
+                path=str(config_path),
+                error=str(exc),
+            )
 
     for toml_path, config_attr, _env_var, _type_name in _SETTINGS_MAP:
         if toml_path in file_values:

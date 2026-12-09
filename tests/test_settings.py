@@ -170,15 +170,13 @@ class TestLoadEnvVars:
         result = load_env_vars()
         assert result["parallel.max_chapters"] == 4
 
-    def test_invalid_int_warns(self, monkeypatch, caplog):
+    def test_invalid_int_warns(self, monkeypatch, capsys):
         """Invalid int value should warn and be skipped."""
-        import logging
-
         monkeypatch.setenv("LALO_CHUNK_SIZE", "not_a_number")
-        with caplog.at_level(logging.WARNING, logger="lalo.settings"):
-            result = load_env_vars()
+        result = load_env_vars()
         assert "tts.chunk_size" not in result
-        assert "LALO_CHUNK_SIZE" in caplog.text
+        captured = capsys.readouterr().out
+        assert "LALO_CHUNK_SIZE" in captured
 
     def test_no_env_vars_set(self):
         """Should return empty dict when no LALO_ vars are set."""

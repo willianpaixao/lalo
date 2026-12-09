@@ -10,17 +10,18 @@ and intermediate audio files are stored under the XDG cache directory
 from __future__ import annotations
 
 import json
-import logging
 import os
 import shutil
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+import structlog
+
 from lalo.config import CHECKPOINT_CACHE_DIR
 from lalo.exceptions import CheckpointCorruptedError, CheckpointMismatchError
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # Current checkpoint schema version.  Bump when the serialised format changes
 # in a backwards-incompatible way.
@@ -130,7 +131,7 @@ class CheckpointManager:
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(asdict(data), indent=2))
         os.replace(tmp, path)
-        logger.debug("Checkpoint saved: %s", path)
+        logger.debug("Checkpoint saved", path=str(path))
 
     def load(self, epub_hash: str) -> CheckpointData | None:
         """Load an existing checkpoint, or return ``None``.
@@ -196,11 +197,10 @@ class CheckpointManager:
         ]:
             if ckpt_val != cur_val:
                 logger.warning(
-                    "Checkpoint setting '%s' differs: checkpoint='%s', current='%s'. "
-                    "Using current value.",
-                    field_name,
-                    ckpt_val,
-                    cur_val,
+                    "Checkpoint setting differs, using current value",
+                    setting=field_name,
+                    checkpoint_value=ckpt_val,
+                    current_value=cur_val,
                 )
 
     # Chapter tracking
@@ -247,9 +247,9 @@ class CheckpointManager:
                     valid_titles.append(data.completed_titles[idx])
             else:
                 logger.warning(
-                    "Audio file missing for chapter %d: %s — will re-process",
-                    ch_num,
-                    wav_path,
+                    "Audio file missing, chapter will be re-processed",
+                    chapter=ch_num,
+                    path=str(wav_path),
                 )
 
         if len(valid_chapters) != len(data.completed_chapters):
@@ -266,7 +266,7 @@ class CheckpointManager:
         ckpt_dir = self.get_checkpoint_dir(epub_hash)
         if ckpt_dir.exists():
             shutil.rmtree(ckpt_dir)
-            logger.info("Checkpoint cleaned up: %s", ckpt_dir)
+            logger.info("Checkpoint cleaned up", path=str(ckpt_dir))
 
     # Factory helper
 

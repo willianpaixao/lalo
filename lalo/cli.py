@@ -2,7 +2,6 @@
 Command-line interface for Lalo.
 """
 
-import logging
 import os
 import signal
 import threading
@@ -18,9 +17,8 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import click
 
-# Suppress transformers informational messages and progress bars
+# Suppress transformers pad_token_id warnings early
 warnings.filterwarnings("ignore", message=".*pad_token_id.*")
-logging.getLogger("transformers.generation.utils").setLevel(logging.ERROR)
 
 # Suppress Hugging Face Hub download progress bars
 os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
@@ -39,6 +37,7 @@ from rich.progress import (
     TaskProgressColumn,
     TextColumn,
     TimeElapsedColumn,
+    TimeRemainingColumn,
 )
 from rich.table import Table
 
@@ -68,6 +67,7 @@ from lalo.exceptions import (
     TTSError,
     UnsupportedSpeakerError,
 )
+from lalo.log import setup_logging
 from lalo.tts_engine import TTSEngine
 from lalo.utils import (
     compute_file_hash,
@@ -78,14 +78,95 @@ from lalo.utils import (
 console = Console()
 
 
+class _MutuallyExclusiveOption(click.Option):
+    """Click option that is mutually exclusive with other options."""
+
+    def __init__(self, *args, **kwargs):
+        self.mutually_exclusive = set(kwargs.pop("mutually_exclusive", []))
+        super().__init__(*args, **kwargs)
+
+    def handle_parse_result(self, ctx, opts, args):
+        name = self.name or ""
+        current = name in opts and opts[name] is not None
+        for mutex_opt in self.mutually_exclusive:
+            if mutex_opt in opts and opts[mutex_opt] is not None:
+                if current:
+                    raise click.UsageError(
+                        f"--{name.replace('_', '-')} is mutually exclusive "
+                        f"with --{mutex_opt.replace('_', '-')}."
+                    )
+        return super().handle_parse_result(ctx, opts, args)
+
+
 @click.group()
 @click.version_option(version=__version__, prog_name="lalo")
-def main():
+@click.option(
+    "--verbose",
+    "-v",
+    is_flag=True,
+    default=False,
+    help="Enable informational logging (INFO level).",
+)
+@click.option(
+    "--debug",
+    is_flag=True,
+    default=False,
+    help="Enable debug logging (DEBUG level, implies --verbose).",
+)
+@click.option(
+    "--quiet",
+    "-q",
+    is_flag=True,
+    default=False,
+    cls=_MutuallyExclusiveOption,
+    mutually_exclusive=["verbose", "debug"],
+    help="Suppress all non-error output (mutually exclusive with --verbose/--debug).",
+)
+@click.option(
+    "--log-file",
+    type=click.Path(),
+    default=None,
+    help="Write log output to a file.",
+)
+@click.option(
+    "--log-format",
+    type=click.Choice(["text", "json"], case_sensitive=False),
+    default="text",
+    help="Log output format (default: text).",
+)
+@click.pass_context
+def main(
+    ctx: click.Context,
+    verbose: bool,
+    debug: bool,
+    quiet: bool,
+    log_file: str | None,
+    log_format: str,
+):
     """
     Lalo - EPUB to Audiobook Converter using Qwen3-TTS
 
     Convert EPUB files to high-quality audiobooks with multi-language support.
     """
+    ctx.ensure_object(dict)
+
+    # Determine verbosity: --debug (2) > --verbose (1) > default (0)
+    verbosity = 2 if debug else (1 if verbose else 0)
+
+    setup_logging(
+        verbosity=verbosity,
+        quiet=quiet,
+        log_file=log_file,
+        log_format=log_format,
+    )
+
+    # Quiet mode: suppress all Rich console output (progress bars, tables, etc.)
+    if quiet:
+        console.quiet = True
+
+    # Store in context for subcommands that may need it
+    ctx.obj["verbosity"] = verbosity
+    ctx.obj["quiet"] = quiet
 
 
 @main.command()
@@ -438,6 +519,7 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
             BarColumn(),
             TaskProgressColumn(),
             TimeElapsedColumn(),
+            TimeRemainingColumn(),
             console=console,
         ) as progress:
             # Parallel processing branch
@@ -926,13 +1008,16 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
         total_words = sum(len(ch.content.split()) for ch in selected_chapters)
 
         # Success message
+        elapsed = time.monotonic() - conversion_start
+        words_per_sec = total_words / elapsed if elapsed > 0 else 0
+
         console.print("\n[green]✓ Conversion complete![/green]")
         console.print(f"[cyan]Output:[/cyan] {output_file}")
         console.print(f"[cyan]Duration:[/cyan] {format_duration(duration)}")
         console.print(f"[cyan]Chapters:[/cyan] {len(selected_chapters)}")
         console.print(f"[cyan]Input:[/cyan] {total_words:,} words, {total_chars:,} characters")
-        elapsed = time.monotonic() - conversion_start
         console.print(f"[cyan]Elapsed:[/cyan] {format_duration(elapsed)}")
+        console.print(f"[cyan]Speed:[/cyan] {words_per_sec:.1f} words/sec")
 
     except click.Abort:
         raise

@@ -12,6 +12,7 @@ Convert EPUB ebooks to high-quality audiobooks using [Qwen3-TTS](https://github.
 - **Multiple Export Formats**: Export to WAV (lossless), MP3 (compressed), or M4B (audiobook with chapter markers)
 - **Chapter Markers**: M4B format includes navigable chapter bookmarks
 - **Checkpoint & Resume**: Automatically saves progress after each chapter; interrupted conversions resume where they left off by simply re-running the same command
+- **Structured Logging**: Configurable verbosity (`--verbose`, `--debug`, `--quiet`), optional JSON output (`--log-format json`), and log file support (`--log-file`)
 
 ## Requirements
 
@@ -61,7 +62,7 @@ git clone https://github.com/willianpaixao/lalo.git
 cd lalo
 
 # Install in development mode
-pip install -e .
+pip install -e ".[dev]"
 ```
 
 ### 3. Install FlashAttention2 (recommended for faster inference)
@@ -487,6 +488,42 @@ lalo cache clean --all
 ```
 
 ## CLI Commands
+
+### Global Options
+
+These options apply to all subcommands and must be placed **before** the subcommand name:
+
+```
+Usage: lalo [OPTIONS] COMMAND [ARGS]...
+
+Options:
+  -v, --verbose                 Enable informational logging (INFO level)
+  --debug                       Enable debug logging (DEBUG level, implies --verbose)
+  -q, --quiet                   Suppress all non-error output (mutually exclusive with --verbose/--debug)
+  --log-file PATH               Write log output to a file
+  --log-format [text|json]      Log output format (default: text)
+  --version                     Show the version and exit
+  --help                        Show this message and exit
+```
+
+Examples:
+
+```bash
+# Verbose output to see what Lalo is doing
+lalo --verbose convert mybook.epub
+
+# Debug logging for troubleshooting
+lalo --debug convert mybook.epub
+
+# Quiet mode — only errors are shown
+lalo --quiet convert mybook.epub --format m4b
+
+# Write logs to a file while keeping the console quiet
+lalo --quiet --log-file conversion.log convert mybook.epub
+
+# JSON-formatted logs for integration with log aggregators
+lalo --log-format json --log-file lalo.jsonl convert mybook.epub
+```
 
 ### `lalo convert`
 

@@ -14,16 +14,16 @@ particularly useful when converting ebooks to audiobooks.  Handles:
 
 from __future__ import annotations
 
-import logging
 import re
 from enum import Enum
 from typing import Callable, Optional, Union
 
 import num2words
+import structlog
 
 from lalo.config import CURRENCY_MAP, NUM2WORDS_LANGUAGE_MAP
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 # Comprehensive URL matching pattern
 # Uses negative lookahead to exclude trailing punctuation

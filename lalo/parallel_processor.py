@@ -5,13 +5,13 @@ Automatically detects available GPUs and processes multiple chapters
 simultaneously for significant speedup
 """
 
-import logging
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 import numpy as np
+import structlog
 import torch
 
 from lalo.config import (
@@ -23,7 +23,7 @@ from lalo.config import (
 )
 from lalo.exceptions import TTSError
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
 
 
 class GPUManager:
@@ -44,7 +44,7 @@ class GPUManager:
 
         gpu_count = torch.cuda.device_count()
         devices = [f"cuda:{i}" for i in range(gpu_count)]
-        logger.info(f"Detected {gpu_count} GPU(s): {devices}")
+        logger.info("GPUs detected", gpu_count=gpu_count, devices=devices)
         return devices
 
     @staticmethod
@@ -70,12 +70,14 @@ class GPUManager:
             available_vram_mb = (total_vram - used_vram) / (1024 * 1024)
 
             logger.debug(
-                f"{device}: {available_vram_mb:.0f} MB available "
-                f"({total_vram / (1024 * 1024):.0f} MB total)"
+                "VRAM status",
+                device=device,
+                available_mb=int(available_vram_mb),
+                total_mb=int(total_vram / (1024 * 1024)),
             )
             return int(available_vram_mb)
         except Exception as e:
-            logger.warning(f"Could not get VRAM for {device}: {e}")
+            logger.warning("Could not get VRAM", device=device, error=str(e))
             return 0
 
     @staticmethod
@@ -93,8 +95,11 @@ class GPUManager:
         available = GPUManager.get_vram_available(device)
         can_fit = available >= model_vram_mb
         logger.debug(
-            f"{device}: {'Can' if can_fit else 'Cannot'} fit model "
-            f"({available} MB available, {model_vram_mb} MB required)"
+            "Model fit check",
+            device=device,
+            can_fit=can_fit,
+            available_mb=available,
+            required_mb=model_vram_mb,
         )
         return can_fit
 
@@ -120,7 +125,7 @@ class ChapterWorker:
         self.worker_id = worker_id
         self.tts_engine: _TTSEngine | None = None  # Lazy loaded
         self.lock = threading.Lock()
-        logger.debug(f"Worker {worker_id} initialized on {device}")
+        logger.debug("Worker initialized", worker_id=worker_id, device=device)
 
     def _load_model(self) -> None:
         """Load TTS model on this worker's device (lazy loading)."""
@@ -132,14 +137,14 @@ class ChapterWorker:
             if self.tts_engine is not None:
                 return
 
-            logger.info(f"Worker {self.worker_id}: Loading TTS model on {self.device}")
+            logger.info("Loading TTS model", worker_id=self.worker_id, device=self.device)
             from lalo.tts_engine import TTSEngine
 
             try:
                 self.tts_engine = TTSEngine(device=self.device)
-                logger.info(f"Worker {self.worker_id}: Model loaded successfully")
+                logger.info("Model loaded", worker_id=self.worker_id)
             except Exception as e:
-                logger.error(f"Worker {self.worker_id}: Failed to load model: {e}")
+                logger.error("Failed to load model", worker_id=self.worker_id, error=str(e))
                 raise
 
     def process_chapter(
@@ -175,7 +180,10 @@ class ChapterWorker:
         # on the same GPU from interfering with each other
         with self.lock:
             logger.debug(
-                f"Worker {self.worker_id}: Processing chapter {chapter.number} on {self.device}"
+                "Processing chapter",
+                worker_id=self.worker_id,
+                chapter=chapter.number,
+                device=self.device,
             )
 
             # Ensure model is loaded
@@ -197,12 +205,17 @@ class ChapterWorker:
                                 )
                                 reserved_mb = torch.cuda.memory_reserved(device_idx) / (1024 * 1024)
                                 logger.debug(
-                                    f"Worker {self.worker_id}: GPU memory before chapter {chapter.number}: "
-                                    f"allocated={allocated_mb:.0f}MB, reserved={reserved_mb:.0f}MB"
+                                    "GPU memory before chapter",
+                                    worker_id=self.worker_id,
+                                    chapter=chapter.number,
+                                    allocated_mb=int(allocated_mb),
+                                    reserved_mb=int(reserved_mb),
                                 )
                     except Exception as mem_error:
                         logger.debug(
-                            f"Worker {self.worker_id}: Failed to log GPU memory: {mem_error}"
+                            "Failed to log GPU memory",
+                            worker_id=self.worker_id,
+                            error=str(mem_error),
                         )
 
                 audio, sr = self.tts_engine.generate(
@@ -213,12 +226,18 @@ class ChapterWorker:
                     progress_callback=progress_callback,
                 )
                 logger.debug(
-                    f"Worker {self.worker_id}: Chapter {chapter.number} complete ({len(audio)} samples)"
+                    "Chapter complete",
+                    worker_id=self.worker_id,
+                    chapter=chapter.number,
+                    samples=len(audio),
                 )
                 return audio, sr
             except Exception as e:
                 logger.error(
-                    f"Worker {self.worker_id}: Error processing chapter {chapter.number}: {e}"
+                    "Error processing chapter",
+                    worker_id=self.worker_id,
+                    chapter=chapter.number,
+                    error=str(e),
                 )
                 raise
             finally:
@@ -244,22 +263,28 @@ class ChapterWorker:
                                         1024 * 1024
                                     )
                                     logger.debug(
-                                        f"Worker {self.worker_id}: GPU memory after cleanup: "
-                                        f"allocated={allocated_mb:.0f}MB, reserved={reserved_mb:.0f}MB"
+                                        "GPU memory after cleanup",
+                                        worker_id=self.worker_id,
+                                        allocated_mb=int(allocated_mb),
+                                        reserved_mb=int(reserved_mb),
                                     )
                         except Exception as mem_error:
                             logger.debug(
-                                f"Worker {self.worker_id}: Failed to log GPU memory: {mem_error}"
+                                "Failed to log GPU memory",
+                                worker_id=self.worker_id,
+                                error=str(mem_error),
                             )
                 except Exception as cleanup_error:
                     logger.warning(
-                        f"Worker {self.worker_id}: Failed to clean up GPU memory: {cleanup_error}"
+                        "Failed to clean up GPU memory",
+                        worker_id=self.worker_id,
+                        error=str(cleanup_error),
                     )
 
     def cleanup(self) -> None:
         """Clean up worker resources."""
         if self.tts_engine is not None:
-            logger.debug(f"Worker {self.worker_id}: Cleaning up")
+            logger.debug("Cleaning up worker", worker_id=self.worker_id)
             # Model cleanup (if needed)
             self.tts_engine = None
             # Clear CUDA cache
@@ -311,8 +336,9 @@ class ParallelChapterProcessor:
         self._determine_parallelism()
 
         logger.info(
-            f"ParallelChapterProcessor initialized: "
-            f"{self.actual_parallel} workers on {len(self.devices)} GPU(s)"
+            "ParallelChapterProcessor initialized",
+            workers=self.actual_parallel,
+            gpus=len(self.devices),
         )
 
     def _determine_parallelism(self) -> None:
@@ -320,7 +346,7 @@ class ParallelChapterProcessor:
         if not self.devices:
             # No GPUs - fallback to sequential
             self.actual_parallel = 0
-            logger.warning("No GPUs available - parallel processing disabled")
+            logger.warning("No GPUs available, parallel processing disabled")
             return
 
         # Filter devices by VRAM availability
@@ -339,8 +365,8 @@ class ParallelChapterProcessor:
             # No devices with enough VRAM
             self.actual_parallel = 0
             logger.warning(
-                f"No GPUs with sufficient VRAM ({required_vram} MB required) - "
-                "parallel processing disabled"
+                "No GPUs with sufficient VRAM, parallel processing disabled",
+                required_mb=required_vram,
             )
             return
 
@@ -356,8 +382,9 @@ class ParallelChapterProcessor:
         self.devices = usable_devices[: self.actual_parallel]
 
         logger.info(
-            f"Parallel processing enabled: {self.actual_parallel} workers "
-            f"on devices: {self.devices}"
+            "Parallel processing enabled",
+            workers=self.actual_parallel,
+            devices=self.devices,
         )
 
     def _create_workers(self, num_workers: int) -> list[ChapterWorker]:
@@ -385,14 +412,16 @@ class ParallelChapterProcessor:
 
         if use_parallel:
             logger.info(
-                f"Using parallel processing for {num_chapters} chapters "
-                f"with {self.actual_parallel} workers"
+                "Using parallel processing",
+                chapters=num_chapters,
+                workers=self.actual_parallel,
             )
         else:
             logger.info(
-                f"Using sequential processing for {num_chapters} chapters "
-                f"(parallel workers: {self.actual_parallel}, "
-                f"min chapters: {self.min_chapters})"
+                "Using sequential processing",
+                chapters=num_chapters,
+                workers=self.actual_parallel,
+                min_chapters=self.min_chapters,
             )
 
         return use_parallel
@@ -421,7 +450,7 @@ class ParallelChapterProcessor:
         if not self.should_use_parallel(len(chapters)):
             # Fallback to sequential processing
             logger.info("Falling back to sequential processing")
-            return None  # Signal to use sequential
+            return None
 
         # Create workers
         self.workers = self._create_workers(self.actual_parallel)
@@ -465,9 +494,9 @@ class ParallelChapterProcessor:
                     try:
                         audio, sr = future.result()
                         results[idx] = (audio, sr)
-                        logger.debug(f"Chapter {idx} completed")
+                        logger.debug("Chapter completed", chapter_idx=idx)
                     except Exception as e:
-                        logger.error(f"Chapter {idx} failed: {e}")
+                        logger.error("Chapter failed", chapter_idx=idx, error=str(e))
                         # Create error with partial results attached for CLI to save
                         error = TTSError(f"Parallel processing failed for chapter {idx}: {e}")
                         # Attach partial results (completed chapters only) to exception.
@@ -499,5 +528,9 @@ class ParallelChapterProcessor:
             try:
                 worker.cleanup()
             except Exception as e:
-                logger.warning(f"Error cleaning up worker {worker.worker_id}: {e}")
+                logger.warning(
+                    "Error cleaning up worker",
+                    worker_id=worker.worker_id,
+                    error=str(e),
+                )
         self.workers = []

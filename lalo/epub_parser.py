@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import ebooklib
+import structlog
 from bs4 import BeautifulSoup
 from ebooklib import epub
 
@@ -17,6 +18,8 @@ from lalo.exceptions import (
 )
 from lalo.text_normalization import normalize_text_for_speech
 from lalo.utils import detect_language
+
+logger = structlog.get_logger(__name__)
 
 
 @dataclass
@@ -132,6 +135,12 @@ def extract_chapters(book: epub.EpubBook, normalize_urls: bool = True) -> list[C
         # Auto-detect language *before* normalization so the raw text
         # is used for detection (normalization may inject English words).
         language = detect_language(text_content[:1000])  # Use first 1000 chars
+        logger.debug(
+            "Chapter language detected",
+            chapter=chapter_num,
+            language=language,
+            words=len(text_content.split()),
+        )
 
         # Normalize text for natural speech synthesis
         if normalize_urls:
@@ -211,6 +220,15 @@ def parse_epub(file_path: str, normalize_urls: bool = True) -> Book:
 
         if not chapters:
             raise EPUBNoChaptersError(file_path)
+
+        total_words = sum(len(ch.content.split()) for ch in chapters)
+        logger.info(
+            "EPUB parsed",
+            title=title,
+            author=author,
+            chapters=len(chapters),
+            total_words=total_words,
+        )
 
         return Book(title=title, author=author, language=language, chapters=chapters)
 

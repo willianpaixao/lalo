@@ -264,25 +264,24 @@ class TestCheckpointManager:
                 format="mp3",
             )
 
-    def test_validate_warns_on_setting_mismatch(self, caplog):
+    def test_validate_warns_on_setting_mismatch(self, capsys):
         """validate() should log warnings for non-hash setting differences."""
         data = self._make_checkpoint_data()
-        import logging
 
-        with caplog.at_level(logging.WARNING, logger="lalo.checkpoint"):
-            self.mgr.validate(
-                data,
-                epub_hash=self.epub_hash,
-                speaker="Ryan",  # Different from checkpoint's "Aiden"
-                language="English",  # Different from checkpoint's "Auto"
-                instruct="Speak softly",  # Different from checkpoint's None
-                format="wav",  # Different from checkpoint's "mp3"
-            )
+        self.mgr.validate(
+            data,
+            epub_hash=self.epub_hash,
+            speaker="Ryan",  # Different from checkpoint's "Aiden"
+            language="English",  # Different from checkpoint's "Auto"
+            instruct="Speak softly",  # Different from checkpoint's None
+            format="wav",  # Different from checkpoint's "mp3"
+        )
 
-        assert "speaker" in caplog.text
-        assert "language" in caplog.text
-        assert "instruct" in caplog.text
-        assert "format" in caplog.text
+        captured = capsys.readouterr().out
+        assert "speaker" in captured
+        assert "language" in captured
+        assert "instruct" in captured
+        assert "format" in captured
 
     # Chapter tracking
 

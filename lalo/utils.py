@@ -4,12 +4,16 @@ Utility functions for Lalo.
 
 import hashlib
 import re
+import time
 from pathlib import Path
 
 import langdetect
+import structlog
 
 from lalo.config import LANGUAGE_MAP, QWEN_SUPPORTED_LANGUAGES
 from lalo.exceptions import InvalidChapterSelectionError, InvalidFilePathError
+
+logger = structlog.get_logger(__name__)
 
 
 def detect_language(text: str) -> str:
@@ -208,6 +212,7 @@ def compute_file_hash(file_path: str | Path, algorithm: str = "sha256") -> str:
     if not path.exists():
         raise FileNotFoundError(f"Cannot hash file: {path}")
 
+    start = time.monotonic()
     h = hashlib.new(algorithm)
     with open(path, "rb") as f:
         while True:
@@ -216,4 +221,12 @@ def compute_file_hash(file_path: str | Path, algorithm: str = "sha256") -> str:
                 break
             h.update(chunk)
 
-    return f"{algorithm}:{h.hexdigest()}"
+    digest = f"{algorithm}:{h.hexdigest()}"
+    elapsed = time.monotonic() - start
+    logger.debug(
+        "File hash computed",
+        path=str(path),
+        algorithm=algorithm,
+        elapsed_sec=round(elapsed, 3),
+    )
+    return digest
