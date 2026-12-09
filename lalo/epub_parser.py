@@ -146,26 +146,26 @@ def extract_chapters(book: epub.EpubBook, normalize_urls: bool = True) -> list[C
         if normalize_urls:
             text_content = normalize_text_for_speech(text_content, language=language)
 
-        # Try to get chapter title from the item
-        title = item.get_name()
-
-        # Try to extract a better title from the HTML
+        # Prefer the first heading in the HTML as the chapter title
+        title = ""
         soup = BeautifulSoup(html_content, "lxml-xml")
         heading = soup.find(["h1", "h2", "h3"])
         if heading:
-            heading_text = heading.get_text(strip=True)
-            if heading_text:
-                title = heading_text
+            title = heading.get_text(strip=True)
+            # Ignore headings with no letters or digits, such as "." or "* * *"
+            if not any(ch.isalnum() for ch in title):
+                title = ""
 
-        # Clean up the title
-        if title:
-            # Remove file extension if present
-            title = Path(title).stem
-            # Limit title length
-            if len(title) > 100:
-                title = title[:100] + "..."
-        else:
+        # Otherwise fall back to the item's file name without folder or extension.
+        # Only the file name gets this treatment: heading text keeps slashes and dots.
+        if not title:
+            item_name = item.get_name() or ""
+            title = Path(item_name).stem.strip()
+
+        if not title:
             title = f"Chapter {chapter_num}"
+        elif len(title) > 100:
+            title = title[:100] + "..."
 
         chapter = Chapter(number=chapter_num, title=title, content=text_content, language=language)
 

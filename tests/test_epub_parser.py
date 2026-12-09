@@ -439,3 +439,34 @@ class TestGetChapterSummary:
         # Should still be formatted properly
         assert "1." in summary
         assert long_title[:50] in summary  # At least part of it
+
+
+class TestChapterTitles:
+    """Heading text is kept as written; only file names lose folder and extension."""
+
+    @staticmethod
+    def _extract(heading_html: str, item_name: str = "Text/chapter_one.xhtml"):
+        mock_book = Mock(spec=epub.EpubBook)
+        mock_item = Mock()
+        body = "<p>" + "Enough body text to pass the minimum length check. " * 3 + "</p>"
+        mock_item.get_content.return_value = (
+            f"<html><body>{heading_html}{body}</body></html>".encode()
+        )
+        mock_item.get_name.return_value = item_name
+        mock_book.get_items_of_type.return_value = [mock_item]
+        return extract_chapters(mock_book)[0].title
+
+    def test_heading_with_slash_is_kept(self):
+        assert self._extract("<h1>Part 1/2</h1>") == "Part 1/2"
+
+    def test_heading_with_period_is_kept(self):
+        assert self._extract("<h2>Chapter 1. Start</h2>") == "Chapter 1. Start"
+
+    def test_item_name_loses_folder_and_extension(self):
+        assert self._extract("") == "chapter_one"
+
+    def test_punctuation_only_heading_falls_back_to_item_name(self):
+        assert self._extract("<h1>.</h1>") == "chapter_one"
+
+    def test_empty_name_falls_back_to_chapter_number(self):
+        assert self._extract("<h1>* * *</h1>", item_name="") == "Chapter 1"

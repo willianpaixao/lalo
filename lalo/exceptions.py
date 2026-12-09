@@ -116,6 +116,20 @@ class UnsupportedSpeakerError(TTSError):
         )
 
 
+class ProcessingInterruptedError(TTSError):
+    """Raised when chapter processing stops early because the user interrupted it.
+
+    ``partial_results`` holds the audio of the leading run of chapters that
+    finished before the stop, in input order, so callers can save them.
+    """
+
+    def __init__(self, partial_results: list | None = None):
+        self.partial_results = partial_results if partial_results is not None else []
+        super().__init__(
+            f"Processing interrupted after {len(self.partial_results)} completed chapter(s)"
+        )
+
+
 # Audio-related exceptions
 class AudioError(LaloError):
     """Base exception for audio-related errors."""

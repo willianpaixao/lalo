@@ -25,9 +25,12 @@ os.environ["HF_HUB_DISABLE_PROGRESS_BARS"] = "1"
 
 # Load config file and env vars BEFORE importing lalo.config constants,
 # so that ``from lalo.config import X`` gets the resolved values.
+from lalo.settings import flush_deferred_logs as _flush_settings_logs
 from lalo.settings import init_settings as _init_settings
 
-_resolved_settings = _init_settings()
+# Settings log events are held back until setup_logging() has run, so they
+# respect --quiet, --log-file and --log-format.
+_resolved_settings = _init_settings(defer_logs=True)
 
 from rich.console import Console
 from rich.progress import (
@@ -42,15 +45,18 @@ from rich.progress import (
 from rich.table import Table
 
 from lalo import __version__
-from lalo.audio_manager import AudioManager, StreamingAudioWriter
+from lalo.audio_manager import AudioManager, StreamingAudioWriter, resample_audio
 from lalo.checkpoint import CheckpointManager
 from lalo.config import (
+    AUDIO_SAMPLE_RATE,
     CHECKPOINT_ENABLED,
     CHECKPOINT_STALE_DAYS,
     DEFAULT_FORMAT,
     DEFAULT_LANGUAGE,
     DEFAULT_SPEAKER,
+    M4B_BITRATE,
     MODEL_NAME,
+    MP3_BITRATE,
     SPEAKER_INFO,
     SUPPORTED_FORMATS,
     SUPPORTED_SPEAKERS,
@@ -64,6 +70,7 @@ from lalo.exceptions import (
     GPUNotAvailableError,
     InvalidChapterSelectionError,
     LaloError,
+    ProcessingInterruptedError,
     TTSError,
     UnsupportedSpeakerError,
 )
@@ -159,6 +166,7 @@ def main(
         log_file=log_file,
         log_format=log_format,
     )
+    _flush_settings_logs()
 
     # Quiet mode: suppress all Rich console output (progress bars, tables, etc.)
     if quiet:
@@ -194,7 +202,7 @@ def main(
     "-o",
     type=click.Path(),
     default=None,
-    help=f"Output file path (default: <book_title>.{DEFAULT_FORMAT})",
+    help="Output file path (default: <epub_file_name>.<format> in the current directory)",
 )
 @click.option(
     "--format",
@@ -321,7 +329,11 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
         resumed = False
         epub_hash = compute_file_hash(epub_file)
 
-        sr = 24000  # Default sample rate for Qwen3-TTS
+        # Output sample rate. Chapter audio is written at the rate the model
+        # returns and resampled to this rate when the final file is built.
+        sr = AUDIO_SAMPLE_RATE
+        output_sample_rate = AUDIO_SAMPLE_RATE
+        output_bitrate = M4B_BITRATE if format.lower() == "m4b" else MP3_BITRATE
 
         if CHECKPOINT_ENABLED and not no_resume:
             try:
@@ -405,7 +417,8 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
             resume_writer = StreamingAudioWriter(
                 output_path=str(output_path),
                 format=format,
-                sample_rate=sr,
+                sample_rate=output_sample_rate,
+                bitrate=output_bitrate,
                 cache_dir=audio_cache_dir,
             )
             # Reload completed chapter audio
@@ -476,7 +489,8 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
             streaming_writer = StreamingAudioWriter(
                 output_path=str(output_path),
                 format=format,
-                sample_rate=sr,
+                sample_rate=output_sample_rate,
+                bitrate=output_bitrate,
                 cache_dir=audio_cache_dir,
             )
             # If resuming, reload completed chapters into the writer
@@ -493,6 +507,7 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
             if resumed and checkpoint_data is not None
             else 0
         )
+        resumed_chapters_completed = chapters_completed
 
         # Try parallel processing if enabled
         use_parallel = parallel and len(selected_chapters) >= 2
@@ -602,6 +617,7 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
                         speaker=speaker,
                         instruct=instruct,
                         progress_callback=parallel_progress_callback,
+                        should_stop=lambda: bool(interrupted["flag"]),
                     )
 
                     if results is None:
@@ -624,7 +640,9 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
                             # In streaming mode, write immediately; otherwise accumulate
                             if streaming_writer:
                                 chapter_title = f"Chapter {chapter.number}: {chapter.title}"
-                                streaming_writer.write_chapter(audio, chapter_title, chapter.number)
+                                streaming_writer.write_chapter(
+                                    audio, chapter_title, chapter.number, sample_rate=sr
+                                )
                             else:
                                 audio_segments.append(audio)
 
@@ -659,12 +677,19 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
 
                     # Check if exception has partial results attached
                     partial_results = getattr(e, "partial_results", None)
+                    was_interrupted = isinstance(e, ProcessingInterruptedError)
 
-                    if is_oom_error and partial_results:
-                        # Process partial results that completed before OOM
-                        console.print(
-                            "\n[red]CUDA Out of Memory Error:[/red] GPU ran out of memory during processing"
-                        )
+                    if was_interrupted or (is_oom_error and partial_results):
+                        # Save the chapters that finished before the interrupt or OOM
+                        partial_results = partial_results or []
+                        if was_interrupted:
+                            console.print(
+                                "\n[yellow]⚠ Interrupted during parallel processing[/yellow]"
+                            )
+                        else:
+                            console.print(
+                                "\n[red]CUDA Out of Memory Error:[/red] GPU ran out of memory during processing"
+                            )
                         console.print(
                             f"[yellow]⚠ Saving {len(partial_results)} completed chapter(s) before exit...[/yellow]"
                         )
@@ -674,7 +699,9 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
                             chapter = selected_chapters[idx]
                             if streaming_writer:
                                 chapter_title = f"Chapter {chapter.number}: {chapter.title}"
-                                streaming_writer.write_chapter(audio, chapter_title, chapter.number)
+                                streaming_writer.write_chapter(
+                                    audio, chapter_title, chapter.number, sample_rate=sr
+                                )
                             else:
                                 audio_segments.append(audio)
                             chapters_completed += 1
@@ -686,9 +713,10 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
                                     chapter_title_ckpt,
                                 )
 
-                        # Trigger save by setting interrupted flag and record OOM as the reason
+                        # Trigger save by setting interrupted flag and record the reason
                         interrupted["flag"] = True
-                        interrupted["reason"] = "oom"
+                        if not was_interrupted:
+                            interrupted["reason"] = "oom"
                         # Continue to the interruption handler below which will save progress
                     else:
                         console.print(
@@ -698,7 +726,7 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
                         use_parallel = False
                         # Reset for sequential processing
                         audio_segments = []
-                        chapters_completed = 0
+                        chapters_completed = resumed_chapters_completed
 
             # Sequential processing branch (original code or fallback)
             if not use_parallel:
@@ -753,7 +781,9 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
                         # In streaming mode, write immediately; otherwise accumulate
                         if streaming_writer:
                             chapter_title = f"Chapter {chapter.number}: {chapter.title}"
-                            streaming_writer.write_chapter(audio, chapter_title, chapter.number)
+                            streaming_writer.write_chapter(
+                                audio, chapter_title, chapter.number, sample_rate=sr
+                            )
                             # Don't keep in memory in streaming mode
                         else:
                             audio_segments.append(audio)
@@ -826,6 +856,12 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
 
                     # Mark chapter as complete in progress bar (in case callback didn't reach 100%)
                     progress.update(task, completed=total_chunks)
+
+        # In-memory segments carry the model's sample rate; bring them to the
+        # configured output rate before exporting.
+        if not streaming_writer and audio_segments and sr != output_sample_rate:
+            audio_segments = [resample_audio(seg, sr, output_sample_rate) for seg in audio_segments]
+            sr = output_sample_rate
 
         # Check if we were interrupted
         if interrupted["flag"]:
@@ -936,11 +972,6 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
 
         console.print("[green]✓[/green] All chapters processed successfully")
 
-        # Clean up checkpoint on success (before finalization so we don't
-        # leave stale checkpoints if finalization succeeds)
-        if CHECKPOINT_ENABLED and checkpoint_data is not None:
-            checkpoint_mgr.cleanup(epub_hash)
-
         # Handle streaming mode finalization
         if streaming_writer:
             console.print(f"\n[cyan]Finalizing {format.upper()} export...[/cyan]")
@@ -1002,6 +1033,12 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
                 format=format,
                 sample_rate=sr,
             )
+
+        # Delete the checkpoint only after the final file exists. The cached
+        # chapter WAVs live inside the checkpoint directory and are read by
+        # finalize(), so removing it earlier would lose all generated audio.
+        if CHECKPOINT_ENABLED and checkpoint_data is not None:
+            checkpoint_mgr.cleanup(epub_hash)
 
         # Calculate input statistics
         total_chars = sum(len(ch.content) for ch in selected_chapters)

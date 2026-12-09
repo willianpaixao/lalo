@@ -6,3 +6,4 @@ __pycache__/
 dist/
 lalo.egg-info/
 lalo_tts.egg-info/
+scripts/validation_output/

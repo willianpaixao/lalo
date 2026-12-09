@@ -84,15 +84,19 @@ class TestTextChunking:
         assert "\n\n" in chunks[0]
 
     def test_empty_text(self):
-        """Test handling of empty text."""
-        chunks = self.engine._chunk_text("", max_chars=500)
-        assert len(chunks) == 1
-        assert chunks[0] == ""
+        """Empty text produces no chunks."""
+        assert self.engine._chunk_text("", max_chars=500) == []
 
     def test_whitespace_only_text(self):
-        """Test handling of whitespace-only text."""
-        chunks = self.engine._chunk_text("   \n\n   ", max_chars=500)
-        assert len(chunks) == 1
+        """Whitespace-only text produces no chunks."""
+        assert self.engine._chunk_text("   \n\n   ", max_chars=500) == []
+
+    def test_long_paragraph_keeps_paragraph_break(self):
+        """A long paragraph split by sentences stays separated from the previous paragraph."""
+        short = "Short intro paragraph."
+        long_para = "This sentence is long enough. " * 30
+        chunks = self.engine._chunk_text(short + "\n\n" + long_para, max_chars=500)
+        assert chunks[0].startswith(short + "\n\nThis sentence")
 
     def test_no_punctuation_text(self):
         """Test text with no punctuation stays as single chunk."""
@@ -174,9 +178,10 @@ class TestTTSEngineInitialization:
         assert engine.device == "cuda:1"
         assert engine.dtype == "float16"
 
+    @patch("lalo.tts_engine._flash_attention_available", return_value=True)
     @patch("lalo.tts_engine.torch.cuda.is_available", return_value=True)
     @patch("lalo.tts_engine.Qwen3TTSModel.from_pretrained")
-    def test_flash_attention_enabled_with_bfloat16(self, mock_model, mock_cuda):
+    def test_flash_attention_enabled_with_bfloat16(self, mock_model, mock_cuda, _flash):
         """Test that flash attention is used with compatible dtype."""
         mock_model.return_value = Mock()
 
@@ -185,6 +190,18 @@ class TestTTSEngineInitialization:
         # Check that flash attention was passed to model
         call_kwargs = mock_model.call_args[1]
         assert call_kwargs.get("attn_implementation") == "flash_attention_2"
+
+    @patch("lalo.tts_engine._flash_attention_available", return_value=False)
+    @patch("lalo.tts_engine.torch.cuda.is_available", return_value=True)
+    @patch("lalo.tts_engine.Qwen3TTSModel.from_pretrained")
+    def test_flash_attention_falls_back_when_not_installed(self, mock_model, mock_cuda, _flash):
+        """Without flash_attn installed the model loads with standard attention."""
+        mock_model.return_value = Mock()
+
+        TTSEngine(use_flash_attention=True, dtype="bfloat16")
+
+        call_kwargs = mock_model.call_args[1]
+        assert "attn_implementation" not in call_kwargs
 
     @patch("lalo.tts_engine.torch.cuda.is_available", return_value=True)
     @patch("lalo.tts_engine.Qwen3TTSModel.from_pretrained")
@@ -254,21 +271,11 @@ class TestTTSGeneration:
             )
 
     def test_empty_text_handling(self):
-        """Test that empty text is handled gracefully."""
-        # Empty text creates a single empty chunk ['']
-        # The TTS engine will process it (though it's not a real use case)
-        sample_audio = np.random.randn(100).astype(np.float32)  # Small audio
-        self.mock_model_instance.generate_custom_voice.return_value = ([sample_audio], 24000)
-
-        # Should not crash, just return minimal audio
-        audio, sr = self.engine.generate(
-            text="",
-            language="English",
-            speaker="Ryan",
-        )
-
-        assert isinstance(audio, np.ndarray)
-        assert sr == 24000
+        """Empty or whitespace-only text raises TTSError without calling the model."""
+        for text in ("", "   \n\n  "):
+            with pytest.raises(TTSError, match="empty text"):
+                self.engine.generate(text=text, language="English", speaker="Ryan")
+        self.mock_model_instance.generate_custom_voice.assert_not_called()
 
     def test_generate_single_chunk(self):
         """Test generating audio from single chunk."""

@@ -2,6 +2,7 @@
 TTS Engine wrapper for Qwen3-TTS integration.
 """
 
+import importlib.util
 import re
 import time
 from collections.abc import Callable
@@ -34,6 +35,11 @@ from lalo.exceptions import (
 )
 
 
+def _flash_attention_available() -> bool:
+    """Return True when the optional ``flash_attn`` package is installed."""
+    return importlib.util.find_spec("flash_attn") is not None
+
+
 class TTSEngine:
     """Wrapper for Qwen3-TTS model with GPU validation and text processing."""
 
@@ -51,7 +57,8 @@ class TTSEngine:
             model_name: Hugging Face model ID or local path
             device: Device to run model on (e.g., "cuda:0")
             dtype: Data type for model (e.g., "bfloat16")
-            use_flash_attention: Whether to use FlashAttention2
+            use_flash_attention: Use FlashAttention2 when the ``flash_attn``
+                package is installed; otherwise standard attention is used
 
         Raises:
             RuntimeError: If CUDA GPU is not available
@@ -93,7 +100,14 @@ class TTSEngine:
             "float16": torch.float16,
             "float32": torch.float32,
         }
-        torch_dtype = dtype_map.get(self.dtype, torch.bfloat16)
+        torch_dtype = dtype_map.get(self.dtype)
+        if torch_dtype is None:
+            logger.warning(
+                "Unknown model dtype, using bfloat16",
+                dtype=self.dtype,
+                supported=list(dtype_map),
+            )
+            torch_dtype = torch.bfloat16
 
         # Prepare model loading arguments
         model_kwargs = {
@@ -101,9 +115,18 @@ class TTSEngine:
             "dtype": torch_dtype,
         }
 
-        # Add flash attention if requested and dtype is compatible
-        if self.use_flash_attention and self.dtype in ["bfloat16", "float16"]:
-            model_kwargs["attn_implementation"] = "flash_attention_2"
+        # Add flash attention if requested, installed, and the dtype is compatible.
+        # flash_attn is optional, so a missing package falls back to standard
+        # attention instead of failing the model load.
+        if self.use_flash_attention and torch_dtype in (torch.bfloat16, torch.float16):
+            if _flash_attention_available():
+                model_kwargs["attn_implementation"] = "flash_attention_2"
+            else:
+                logger.warning(
+                    "flash_attn is not installed, using standard attention",
+                    hint="pip install flash-attn --no-build-isolation, "
+                    "or set LALO_FLASH_ATTENTION=false to silence this warning",
+                )
 
         # Load model with error handling
         load_start = time.monotonic()
@@ -118,6 +141,7 @@ class TTSEngine:
             model=self.model_name,
             device=self.device,
             dtype=self.dtype,
+            attention=model_kwargs.get("attn_implementation", "default"),
             elapsed_sec=round(elapsed, 2),
         )
         return model
@@ -142,6 +166,9 @@ class TTSEngine:
         Returns:
             List of text chunks
         """
+        if not text.strip():
+            return []
+
         if len(text) <= max_chars:
             return [text]
 
@@ -158,17 +185,21 @@ class TTSEngine:
                 # Split by sentence endings
                 sentences = re.split(r"([.!?]+\s+)", para)
 
+                # Keep the paragraph break from any text already in the chunk
+                separator = "\n\n" if current_chunk else ""
+
                 for i in range(0, len(sentences), 2):
                     sentence = sentences[i]
                     if i + 1 < len(sentences):
                         sentence += sentences[i + 1]  # Add punctuation back
 
-                    if len(current_chunk) + len(sentence) > max_chars:
+                    if len(current_chunk) + len(separator) + len(sentence) > max_chars:
                         if current_chunk:
                             chunks.append(current_chunk.strip())
                         current_chunk = sentence
                     else:
-                        current_chunk += sentence
+                        current_chunk += separator + sentence
+                    separator = ""
             # Add paragraph to current chunk if it fits
             elif len(current_chunk) + len(para) + 2 > max_chars:
                 if current_chunk:
@@ -217,13 +248,13 @@ class TTSEngine:
         if speaker not in SUPPORTED_SPEAKERS:
             raise UnsupportedSpeakerError(speaker, SUPPORTED_SPEAKERS)
 
+        # Validate we have text to process
+        if not text.strip():
+            raise TTSError("Cannot generate audio from empty text")
+
         # Chunk text for processing
         chunks = self._chunk_text(text)
         total_chunks = len(chunks)
-
-        # Validate we have text to process
-        if not chunks:
-            raise TTSError("Cannot generate audio from empty text")
 
         # Generate audio with GPU batching for better utilization
         audio_segments = []

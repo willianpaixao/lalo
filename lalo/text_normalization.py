@@ -423,20 +423,26 @@ ORDINAL_PATTERN = re.compile(
 
 # Percentage: 42%, 3.5%
 PERCENTAGE_PATTERN = re.compile(
-    r"\b(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s?%",
+    r"\b((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s?%",
 )
 
-# Generic numbers: integers with optional commas and decimals.
+# Generic numbers: integers with optional thousands commas and decimals.
 # Must NOT match numbers that are part of a time (14:30), version
 # strings (v2.3.1), or already-normalised text.
 # Phone-number-like sequences (7+ digits with no commas) are skipped
-# because digit-by-digit reading is rarely better than what the TTS does.
+# in normalize_numbers because digit-by-digit reading is rarely better
+# than what the TTS does.
 NUMBER_PATTERN = re.compile(
     r"(?<![:\w])"  # not preceded by colon (time) or word char (version)
-    r"-?\d{1,3}(?:,\d{3})*(?:\.\d+)?"  # the number itself
+    r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"  # comma-grouped or plain digits
     r"(?![:\d])"  # not followed by colon or more digits
     r"\b",
 )
+
+# Bare four-digit integers in this range are read as years in English
+# ("1984" -> "nineteen eighty-four"). Other languages use cardinals because
+# num2words year forms vary (Japanese, for example, returns an era name).
+_YEAR_STYLE_RANGE = range(1500, 2100)
 
 
 def normalize_numbers(text: str, language: str = "English") -> str:
@@ -446,7 +452,9 @@ def normalize_numbers(text: str, language: str = "English") -> str:
     Handles:
     * **Ordinals** — ``1st`` → "first", ``23rd`` → "twenty-third"
     * **Percentages** — ``42%`` → "forty-two percent"
-    * **Integers** — ``1,234`` → "one thousand, two hundred and thirty-four"
+    * **Integers** — ``1,234`` or ``12345`` → cardinal words
+    * **Years** — in English, a bare ``1984`` → "nineteen eighty-four"
+      (four digits, no commas, 1500-2099)
     * **Decimals** — ``3.14`` → "three point one four"
     * **Negatives** — ``-15`` → "minus fifteen"
 
@@ -497,6 +505,12 @@ def normalize_numbers(text: str, language: str = "English") -> str:
             return raw
 
         value = float(cleaned) if "." in cleaned else int(cleaned)
+
+        is_bare_year = (
+            lang_code == "en" and raw.isdigit() and len(raw) == 4 and value in _YEAR_STYLE_RANGE
+        )
+        if is_bare_year:
+            return _num2words_safe(value, lang_code, to="year")
         return _num2words_safe(value, lang_code)
 
     text = NUMBER_PATTERN.sub(_expand_number, text)

@@ -9,6 +9,7 @@ import numpy as np
 import soundfile as sf
 import structlog
 from pydub import AudioSegment
+from pydub.exceptions import CouldntEncodeError
 
 from lalo.config import AUDIO_SAMPLE_RATE, M4B_BITRATE, MP3_BITRATE, SUPPORTED_FORMATS
 from lalo.exceptions import (
@@ -19,6 +20,49 @@ from lalo.exceptions import (
 )
 
 logger = structlog.get_logger(__name__)
+
+
+def resample_audio(audio: np.ndarray, orig_sr: int, target_sr: int) -> np.ndarray:
+    """
+    Resample a mono audio array with linear interpolation.
+
+    Args:
+        audio: Audio samples
+        orig_sr: Sample rate of ``audio``
+        target_sr: Desired sample rate
+
+    Returns:
+        The resampled array, or ``audio`` unchanged when the rates match
+    """
+    if orig_sr == target_sr or len(audio) == 0:
+        return audio
+    target_len = max(1, round(len(audio) * target_sr / orig_sr))
+    src_times = np.arange(len(audio)) / orig_sr
+    dst_times = np.arange(target_len) / target_sr
+    resampled: np.ndarray = np.interp(dst_times, src_times, audio).astype(audio.dtype, copy=False)
+    return resampled
+
+
+def _float_to_int16(audio: np.ndarray) -> np.ndarray:
+    """Convert float audio in [-1, 1] to int16, clipping out-of-range samples."""
+    converted: np.ndarray = (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16)
+    return converted
+
+
+def _export_segment(segment: AudioSegment, output_path: Path, format: str, **kwargs) -> None:
+    """
+    Export a pydub segment, mapping ffmpeg failures to Lalo exceptions.
+
+    Raises:
+        FFmpegNotFoundError: If ffmpeg is not installed
+        AudioExportError: If ffmpeg fails to encode the audio
+    """
+    try:
+        segment.export(str(output_path), format=format, **kwargs)
+    except FileNotFoundError:
+        raise FFmpegNotFoundError() from None
+    except CouldntEncodeError as e:
+        raise AudioExportError(format, str(output_path), e) from e
 
 
 class AudioManager:
@@ -144,11 +188,7 @@ class AudioManager:
         audio_segment = AudioSegment.from_wav(wav_buffer)
 
         # Export to MP3
-        audio_segment.export(
-            str(output_path),
-            format="mp3",
-            bitrate=bitrate,
-        )
+        _export_segment(audio_segment, output_path, "mp3", bitrate=bitrate)
 
         file_size = output_path.stat().st_size
         logger.info(
@@ -199,7 +239,7 @@ class AudioManager:
             chapter_markers.append({"title": title, "start_time": current_time_ms})
 
             # Convert numpy array to AudioSegment
-            audio_bytes = (audio * 32767).astype(np.int16).tobytes()
+            audio_bytes = _float_to_int16(audio).tobytes()
             segment = AudioSegment(data=audio_bytes, sample_width=2, frame_rate=sr, channels=1)
 
             # Add to combined audio
@@ -237,24 +277,43 @@ class AudioManager:
 
         # Export to temporary M4A without chapters first
         temp_m4a_no_chapters = output_path.with_suffix(".temp.m4a")
-        try:
-            combined_audio.export(
-                str(temp_m4a_no_chapters), format="ipod", bitrate=bitrate, parameters=["-vn"]
-            )
-        except FileNotFoundError:
-            raise FFmpegNotFoundError() from None
-
-        # Use ffmpeg to add chapters and create final M4B
         final_path = output_path.with_suffix(".m4b")
+
+        try:
+            _export_segment(
+                combined_audio,
+                temp_m4a_no_chapters,
+                "ipod",
+                bitrate=bitrate,
+                parameters=["-vn"],
+            )
+            self._mux_m4b_chapters(temp_m4a_no_chapters, Path(metadata_file.name), final_path)
+        finally:
+            temp_m4a_no_chapters.unlink(missing_ok=True)
+            Path(metadata_file.name).unlink(missing_ok=True)
+
+        file_size = final_path.stat().st_size if final_path.exists() else 0
+        logger.info(
+            "Audio exported",
+            format="m4b",
+            path=str(final_path),
+            chapters=len(chapter_titles),
+            size_bytes=file_size,
+        )
+        return final_path
+
+    @staticmethod
+    def _mux_m4b_chapters(audio_path: Path, metadata_path: Path, final_path: Path) -> None:
+        """Run ffmpeg to combine audio and FFMETADATA chapters into an M4B file."""
         import subprocess
 
         ffmpeg_cmd = [
             "ffmpeg",
             "-y",  # Overwrite output
             "-i",
-            str(temp_m4a_no_chapters),  # Input audio
+            str(audio_path),  # Input audio
             "-i",
-            metadata_file.name,  # Metadata with chapters
+            str(metadata_path),  # Metadata with chapters
             "-map_metadata",
             "1",  # Use metadata from second input
             "-c",
@@ -270,21 +329,7 @@ class AudioManager:
             raise FFmpegNotFoundError() from None
         except subprocess.CalledProcessError as e:
             error_msg = e.stderr.decode("utf-8", errors="replace") if e.stderr else str(e)
-            raise AudioExportError("m4b", str(output_path), Exception(error_msg)) from e
-
-        # Cleanup temp files
-        temp_m4a_no_chapters.unlink()
-        Path(metadata_file.name).unlink()
-
-        file_size = final_path.stat().st_size if final_path.exists() else 0
-        logger.info(
-            "Audio exported",
-            format="m4b",
-            path=str(final_path),
-            chapters=len(chapter_titles),
-            size_bytes=file_size,
-        )
-        return final_path
+            raise AudioExportError("m4b", str(final_path), Exception(error_msg)) from e
 
     def export(
         self,
@@ -400,6 +445,7 @@ class StreamingAudioWriter:
         audio: np.ndarray,
         chapter_title: str,
         chapter_number: int,
+        sample_rate: int | None = None,
     ) -> None:
         """
         Write a single chapter to temporary storage.
@@ -408,7 +454,12 @@ class StreamingAudioWriter:
             audio: Audio data as numpy array
             chapter_title: Title of the chapter
             chapter_number: Chapter number (for ordering)
+            sample_rate: Sample rate of ``audio``. When it differs from the
+                writer's rate the audio is resampled before writing.
         """
+        if sample_rate is not None and sample_rate != self.sample_rate:
+            audio = resample_audio(audio, sample_rate, self.sample_rate)
+
         # Create temporary WAV file for this chapter
         temp_file = self.temp_dir / f"chapter_{chapter_number:04d}.wav"
 
@@ -454,11 +505,7 @@ class StreamingAudioWriter:
                 segment = AudioSegment.from_wav(str(chapter_file))
                 combined_audio += segment
 
-            combined_audio.export(
-                str(self.output_path),
-                format="mp3",
-                bitrate=self.bitrate,
-            )
+            _export_segment(combined_audio, self.output_path, "mp3", bitrate=self.bitrate)
 
         elif self.format == "m4b":
             # For M4B, use chapter markers
@@ -512,42 +559,22 @@ class StreamingAudioWriter:
                 f.write(f"END={end_time}\n")
                 f.write(f"title={marker['title']}\n\n")
 
-        # Export to temporary M4A without chapters
+        # Export to temporary M4A without chapters, then add chapter metadata.
+        # Both intermediate files are removed even when the cache directory is
+        # kept for checkpoint resume.
         temp_m4a = self.temp_dir / "temp.m4a"
         try:
-            combined_audio.export(
-                str(temp_m4a),
-                format="ipod",
+            _export_segment(
+                combined_audio,
+                temp_m4a,
+                "ipod",
                 bitrate=self.bitrate,
                 parameters=["-vn"],
             )
-        except FileNotFoundError:
-            raise FFmpegNotFoundError() from None
-
-        # Use ffmpeg to add chapter metadata
-        import subprocess
-
-        ffmpeg_cmd = [
-            "ffmpeg",
-            "-i",
-            str(temp_m4a),
-            "-i",
-            str(metadata_file),
-            "-map_metadata",
-            "1",
-            "-codec",
-            "copy",
-            "-y",
-            str(self.output_path),
-        ]
-
-        try:
-            subprocess.run(ffmpeg_cmd, check=True, capture_output=True)
-        except FileNotFoundError:
-            raise FFmpegNotFoundError() from None
-        except subprocess.CalledProcessError as e:
-            error_msg = e.stderr.decode("utf-8", errors="replace") if e.stderr else str(e)
-            raise AudioExportError("m4b", str(self.output_path), Exception(error_msg)) from e
+            AudioManager._mux_m4b_chapters(temp_m4a, metadata_file, self.output_path)
+        finally:
+            temp_m4a.unlink(missing_ok=True)
+            metadata_file.unlink(missing_ok=True)
 
     def load_existing_chapters(
         self,

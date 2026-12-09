@@ -149,6 +149,11 @@ class CheckpointManager:
         except (json.JSONDecodeError, OSError) as exc:
             raise CheckpointCorruptedError(str(path), f"Cannot read JSON: {exc}") from exc
 
+        if not isinstance(raw, dict):
+            raise CheckpointCorruptedError(
+                str(path), f"Expected a JSON object, got {type(raw).__name__}"
+            )
+
         # Schema version check
         version = raw.get("version")
         if version != CHECKPOINT_SCHEMA_VERSION:

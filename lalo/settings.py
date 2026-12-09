@@ -26,6 +26,28 @@ import lalo.config as _config_module
 
 logger = structlog.get_logger(__name__)
 
+# When True, log events are queued in _deferred_logs instead of emitted, so a
+# caller can run init_settings() before logging is configured and replay the
+# events afterwards with flush_deferred_logs().
+_defer_logs = False
+_deferred_logs: list[tuple[str, str, dict[str, object]]] = []
+
+
+def _log(level: str, event: str, **fields: object) -> None:
+    """Emit a log event now, or queue it while logging is deferred."""
+    if _defer_logs:
+        _deferred_logs.append((level, event, fields))
+    else:
+        getattr(logger, level)(event, **fields)
+
+
+def flush_deferred_logs() -> None:
+    """Emit log events queued by ``init_settings(defer_logs=True)``."""
+    while _deferred_logs:
+        level, event, fields = _deferred_logs.pop(0)
+        getattr(logger, level)(event, **fields)
+
+
 # Maps TOML keys (section.key) to (config.py attribute, env var name, type).
 # "type" is one of: str, int, float, bool, optional_str, optional_int,
 # optional_str_list.
@@ -153,7 +175,8 @@ def load_env_vars() -> dict[str, object]:
         try:
             result[toml_path] = _parse_env_value(raw, type_name)
         except (ValueError, TypeError) as exc:
-            logger.warning(
+            _log(
+                "warning",
                 "Ignoring invalid env var",
                 env_var=env_var,
                 value=raw,
@@ -188,10 +211,18 @@ def resolve_settings() -> dict[str, SettingSource]:
     if config_path is not None:
         try:
             file_values = load_config_file(config_path)
-            logger.info("Config file loaded", path=str(config_path))
+            _log("info", "Config file loaded", path=str(config_path))
         except tomllib.TOMLDecodeError as exc:
-            logger.warning(
+            _log(
+                "warning",
                 "Invalid config file, using defaults",
+                path=str(config_path),
+                error=str(exc),
+            )
+        except OSError as exc:
+            _log(
+                "warning",
+                "Cannot read config file, using defaults",
                 path=str(config_path),
                 error=str(exc),
             )
@@ -223,16 +254,26 @@ def apply_settings(resolved: dict[str, SettingSource]) -> None:
         setattr(_config_module, attr, setting.value)
 
 
-def init_settings() -> dict[str, SettingSource]:
+def init_settings(*, defer_logs: bool = False) -> dict[str, SettingSource]:
     """Find config, resolve all sources, and patch ``lalo.config``.
 
     This should be called once at program startup, before other Lalo
     modules read configuration constants.
 
+    Args:
+        defer_logs: Queue log events instead of emitting them, for callers
+            that configure logging later. Emit them with
+            :func:`flush_deferred_logs`.
+
     Returns:
         The resolved settings dict (useful for ``lalo config show``).
     """
-    resolved = resolve_settings()
+    global _defer_logs
+    _defer_logs = defer_logs
+    try:
+        resolved = resolve_settings()
+    finally:
+        _defer_logs = False
     apply_settings(resolved)
     return resolved
 

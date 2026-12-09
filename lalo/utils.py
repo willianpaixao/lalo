@@ -62,67 +62,51 @@ def parse_chapter_selection(selection: str, total_chapters: int) -> list[int]:
         total_chapters: Total number of chapters available
 
     Returns:
-        List of chapter indices (0-based)
+        Sorted, de-duplicated list of chapter indices (0-based)
 
     Raises:
-        ValueError: If selection format is invalid or indices out of range
+        InvalidChapterSelectionError: If the selection is malformed or a
+            chapter number is out of range
     """
-    if selection.lower() == "all":
+    if selection.strip().lower() == "all":
         return list(range(total_chapters))
 
     selected: set[int] = set()
 
-    # Split by comma
-    parts = selection.split(",")
-
-    for part in parts:
+    for part in selection.split(","):
         part = part.strip()
+        if not part:
+            raise InvalidChapterSelectionError(selection, "Empty entry in chapter list")
 
-        # Check if it's a range (e.g., "1-5")
         if "-" in part:
-            try:
-                start, end = part.split("-")
-                start_idx = int(start.strip()) - 1  # Convert to 0-based
-                end_idx = int(end.strip()) - 1  # Convert to 0-based
+            bounds = [b.strip() for b in part.split("-")]
+            if len(bounds) != 2 or not all(b.isdigit() for b in bounds):
+                raise InvalidChapterSelectionError(
+                    selection, f"Invalid range format: {part}. Expected format like '1-5'"
+                )
+            start, end = int(bounds[0]), int(bounds[1])
 
-                if start_idx < 0 or end_idx >= total_chapters:
-                    raise InvalidChapterSelectionError(
-                        selection, f"Range {part} is out of bounds (1-{total_chapters})"
-                    )
+            if start < 1 or end > total_chapters:
+                raise InvalidChapterSelectionError(
+                    selection, f"Range {part} is out of bounds (1-{total_chapters})"
+                )
+            if start > end:
+                raise InvalidChapterSelectionError(selection, f"Range {part}: start must be <= end")
 
-                if start_idx > end_idx:
-                    raise InvalidChapterSelectionError(
-                        selection, f"Range {part}: start must be <= end"
-                    )
-
-                selected.update(range(start_idx, end_idx + 1))
-
-            except ValueError as e:
-                if "invalid literal" in str(e):
-                    raise InvalidChapterSelectionError(
-                        selection, f"Invalid range format: {part}. Expected format like '1-5'"
-                    ) from e
-                raise
+            selected.update(range(start - 1, end))
         else:
-            # Single chapter number
-            try:
-                chapter_idx = int(part) - 1  # Convert to 0-based
+            if not part.isdigit():
+                raise InvalidChapterSelectionError(
+                    selection, f"Invalid chapter number: {part}. Expected integer"
+                )
+            number = int(part)
+            if number < 1 or number > total_chapters:
+                raise InvalidChapterSelectionError(
+                    selection, f"Chapter {part} is out of bounds (1-{total_chapters})"
+                )
+            selected.add(number - 1)
 
-                if chapter_idx < 0 or chapter_idx >= total_chapters:
-                    raise InvalidChapterSelectionError(
-                        selection, f"Chapter {part} is out of bounds (1-{total_chapters})"
-                    )
-
-                selected.add(chapter_idx)
-
-            except ValueError as e:
-                if "invalid literal" in str(e):
-                    raise InvalidChapterSelectionError(
-                        selection, f"Invalid chapter number: {part}. Expected integer"
-                    ) from e
-                raise
-
-    return sorted(list(selected))
+    return sorted(selected)
 
 
 def validate_file_exists(file_path: str) -> Path:

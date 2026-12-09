@@ -7,7 +7,7 @@ simultaneously for significant speedup
 
 import threading
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from typing import Any
 
 import numpy as np
@@ -21,9 +21,12 @@ from lalo.config import (
     PARALLEL_MIN_CHAPTERS,
     PARALLEL_SAFETY_FACTOR,
 )
-from lalo.exceptions import TTSError
+from lalo.exceptions import ProcessingInterruptedError, TTSError
 
 logger = structlog.get_logger(__name__)
+
+# How often (seconds) process_chapters checks should_stop while chapters run.
+_STOP_POLL_SECONDS = 0.5
 
 
 class GPUManager:
@@ -433,9 +436,14 @@ class ParallelChapterProcessor:
         speaker: str,
         instruct: str | None = None,
         progress_callback: Callable[[int, int, int], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> list[tuple[np.ndarray, int]] | None:
         """
         Process chapters in parallel.
+
+        Chapters already running on a GPU always finish. When a chapter fails
+        or ``should_stop()`` returns True, chapters that have not started yet
+        are cancelled instead of being processed.
 
         Args:
             chapters: List of chapter objects
@@ -443,9 +451,18 @@ class ParallelChapterProcessor:
             speaker: Speaker name
             instruct: Optional voice instructions
             progress_callback: Optional callback(chapter_idx, current_chunk, total_chunks)
+            should_stop: Optional callable polled while chapters run; returning
+                True stops scheduling new chapters
 
         Returns:
-            List of (audio_array, sample_rate) tuples in same order as chapters
+            List of (audio_array, sample_rate) tuples in same order as chapters,
+            or None when the caller should process sequentially instead
+
+        Raises:
+            TTSError: If a chapter fails. ``partial_results`` holds the leading
+                run of completed chapters.
+            ProcessingInterruptedError: If ``should_stop()`` returned True.
+                ``partial_results`` holds the leading run of completed chapters.
         """
         if not self.should_use_parallel(len(chapters)):
             # Fallback to sequential processing
@@ -457,6 +474,23 @@ class ParallelChapterProcessor:
 
         try:
             results: list[tuple[np.ndarray, int] | None] = [None] * len(chapters)  # Preserve order
+
+            # Set when a chapter fails, so queued chapters are skipped even if a
+            # pool thread picks them up before the main thread can cancel them.
+            halt = threading.Event()
+
+            def run_chapter(
+                worker: ChapterWorker,
+                chapter: Any,
+                callback: Callable[[int, int], None] | None,
+            ) -> tuple[np.ndarray, int] | None:
+                if halt.is_set() or (should_stop is not None and should_stop()):
+                    return None  # Skipped: processing is stopping
+                try:
+                    return worker.process_chapter(chapter, language, speaker, instruct, callback)
+                except Exception:
+                    halt.set()
+                    raise
 
             with ThreadPoolExecutor(max_workers=self.actual_parallel) as executor:
                 # Submit all chapters
@@ -479,35 +513,84 @@ class ParallelChapterProcessor:
 
                     # Submit chapter to worker
                     future = executor.submit(
-                        worker.process_chapter,
-                        chapter,
-                        language,
-                        speaker,
-                        instruct,
-                        chapter_progress_callback,
+                        run_chapter, worker, chapter, chapter_progress_callback
                     )
                     future_to_idx[future] = idx
 
-                # Collect results
-                for future in as_completed(future_to_idx):
-                    idx = future_to_idx[future]
-                    try:
-                        audio, sr = future.result()
-                        results[idx] = (audio, sr)
-                        logger.debug("Chapter completed", chapter_idx=idx)
-                    except Exception as e:
-                        logger.error("Chapter failed", chapter_idx=idx, error=str(e))
-                        # Create error with partial results attached for CLI to save
-                        error = TTSError(f"Parallel processing failed for chapter {idx}: {e}")
-                        # Attach partial results (completed chapters only) to exception.
-                        # Only include the leading contiguous prefix so ordering/resume logic remains correct.
-                        partial_results: list[tuple[np.ndarray, int]] = []
-                        for r in results:
-                            if r is None:
-                                break
-                            partial_results.append(r)
-                        error.partial_results = partial_results  # type: ignore[attr-defined]
-                        raise error from e
+                # Collect results, polling should_stop between completions
+                pending: set[Future] = set(future_to_idx)
+                failure: tuple[int, Exception] | None = None
+                stopped = False
+
+                def collect(done_futures: set[Future]) -> None:
+                    nonlocal failure
+                    for future in done_futures:
+                        if future.cancelled():
+                            continue
+                        idx = future_to_idx[future]
+                        try:
+                            result = future.result()
+                            if result is None:
+                                continue  # Skipped because processing is stopping
+                            results[idx] = result
+                            logger.debug("Chapter completed", chapter_idx=idx)
+                        except Exception as e:
+                            logger.error("Chapter failed", chapter_idx=idx, error=str(e))
+                            if failure is None:
+                                failure = (idx, e)
+
+                while pending:
+                    done, pending = wait(
+                        pending, timeout=_STOP_POLL_SECONDS, return_when=FIRST_COMPLETED
+                    )
+                    collect(done)
+
+                    if failure is None and should_stop is not None and should_stop():
+                        stopped = True
+
+                    # A skipped chapter means should_stop() was seen by a worker
+                    # thread even if it has since returned False.
+                    if (
+                        failure is None
+                        and not stopped
+                        and any(
+                            f.done()
+                            and not f.cancelled()
+                            and f.exception() is None
+                            and f.result() is None
+                            for f in done
+                        )
+                    ):
+                        stopped = True
+
+                    if failure is not None or stopped:
+                        # Drop chapters that have not started; let running ones finish
+                        for future in pending:
+                            future.cancel()
+                        done, _ = wait(pending)
+                        collect(done)
+                        break
+
+            if failure is not None or stopped:
+                # Only the leading contiguous run of results is returned so the
+                # caller's ordering and resume logic stays correct.
+                partial_results: list[tuple[np.ndarray, int]] = []
+                for r in results:
+                    if r is None:
+                        break
+                    partial_results.append(r)
+
+                if failure is not None:
+                    failed_idx, cause = failure
+                    error = TTSError(
+                        f"Parallel processing failed for chapter "
+                        f"{chapters[failed_idx].number}: {cause}"
+                    )
+                    error.partial_results = partial_results  # type: ignore[attr-defined]
+                    raise error from cause
+
+                logger.info("Parallel processing stopped", completed=len(partial_results))
+                raise ProcessingInterruptedError(partial_results)
 
             # Validate all results are filled (should always be true if we reach here)
             # If any chapter failed, we would have raised TTSError above
