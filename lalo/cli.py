@@ -2,6 +2,7 @@
 Command-line interface for Lalo.
 """
 
+import contextlib
 import os
 import signal
 import threading
@@ -37,6 +38,7 @@ from rich.progress import (
     BarColumn,
     Progress,
     SpinnerColumn,
+    TaskID,
     TaskProgressColumn,
     TextColumn,
     TimeElapsedColumn,
@@ -96,12 +98,11 @@ class _MutuallyExclusiveOption(click.Option):
         name = self.name or ""
         current = name in opts and opts[name] is not None
         for mutex_opt in self.mutually_exclusive:
-            if mutex_opt in opts and opts[mutex_opt] is not None:
-                if current:
-                    raise click.UsageError(
-                        f"--{name.replace('_', '-')} is mutually exclusive "
-                        f"with --{mutex_opt.replace('_', '-')}."
-                    )
+            if mutex_opt in opts and opts[mutex_opt] is not None and current:
+                raise click.UsageError(
+                    f"--{name.replace('_', '-')} is mutually exclusive "
+                    f"with --{mutex_opt.replace('_', '-')}."
+                )
         return super().handle_parse_result(ctx, opts, args)
 
 
@@ -232,7 +233,10 @@ def main(
     "--max-parallel",
     type=int,
     default=None,
-    help="Maximum parallel chapters (default: auto-detect based on available GPUs)",
+    help=(
+        "Maximum parallel chapters (default: parallel.max_chapters or LALO_MAX_PARALLEL, "
+        "else auto-detect based on available GPUs)"
+    ),
 )
 @click.option(
     "--no-resume",
@@ -515,15 +519,19 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
 
         if use_parallel:
             try:
-                from lalo.config import PARALLEL_PROCESSING_ENABLED
+                from lalo.config import MAX_PARALLEL_CHAPTERS, PARALLEL_PROCESSING_ENABLED
                 from lalo.parallel_processor import ParallelChapterProcessor
+
+                # --max-parallel wins; otherwise use the config file or LALO_MAX_PARALLEL
+                if max_parallel is None:
+                    max_parallel = MAX_PARALLEL_CHAPTERS
 
                 if PARALLEL_PROCESSING_ENABLED:
                     parallel_processor = ParallelChapterProcessor(max_parallel=max_parallel)
                     use_parallel = parallel_processor.should_use_parallel(len(selected_chapters))
                 else:
                     use_parallel = False
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - any setup failure falls back to sequential
                 console.print(f"[yellow]Warning:[/yellow] Parallel processing unavailable: {e}")
                 console.print("[yellow]Falling back to sequential processing[/yellow]")
                 use_parallel = False
@@ -559,8 +567,6 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
 
                 # Pre-create progress tasks for chapters that will be processed
                 # (limited to max_workers to avoid showing too many at once)
-                from rich.progress import TaskID
-
                 chapter_tasks: dict[int, dict[str, Any]] = {}
 
                 # Create initial progress bars for up to max_workers chapters
@@ -613,7 +619,7 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
                     # Call parallel processor
                     results = parallel_processor.process_chapters(
                         chapters=selected_chapters,
-                        language=chapter_languages[0],  # TODO: support per-chapter languages
+                        language=chapter_languages,
                         speaker=speaker,
                         instruct=instruct,
                         progress_callback=parallel_progress_callback,
@@ -669,7 +675,7 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
                                         completed=task_obj.total or 100,
                                     )
 
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - any parallel failure falls back to sequential
                     # Check if it's a CUDA OOM error - save progress if we have completed chapters
                     is_oom_error = "CUDA out of memory" in str(e) or "OutOfMemoryError" in str(
                         type(e).__name__
@@ -761,7 +767,12 @@ def convert(  # pyright: ignore[reportGeneralTypeIssues]
                     # Progress callback for chunk-level updates
                     last_chunk = [0]  # Use list to modify in nested function
 
-                    def update_progress(current_chunk: int, total_chunks: int):
+                    def update_progress(
+                        current_chunk: int,
+                        total_chunks: int,
+                        last_chunk=last_chunk,
+                        task=task,
+                    ) -> None:
                         # Calculate how many chunks to advance
                         chunks_to_advance = current_chunk - last_chunk[0]
                         if chunks_to_advance > 0:
@@ -1318,7 +1329,8 @@ def cache_clean(days: int, clean_all: bool):
     """
     import json as _json
     import shutil
-    from datetime import datetime as _dt, timedelta
+    from datetime import datetime as _dt
+    from datetime import timedelta
 
     cache_base = CheckpointManager._resolve_cache_dir(None)
 
@@ -1354,11 +1366,10 @@ def cache_clean(days: int, clean_all: bool):
             dir_size = sum(f.stat().st_size for f in entry.rglob("*") if f.is_file())
             freed_bytes += dir_size
             epub_name = "unknown"
-            try:
+            # An unreadable checkpoint is still removed; it is just reported as "unknown"
+            with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
                 raw = _json.loads(ckpt_file.read_text())
                 epub_name = Path(raw.get("epub_file", "unknown")).name
-            except Exception:
-                pass
 
             shutil.rmtree(entry)
             console.print(f"[red]Removed:[/red] {epub_name} ({entry.name})")

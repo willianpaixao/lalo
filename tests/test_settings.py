@@ -278,7 +278,7 @@ class TestApplySettings:
                 "MP3_BITRATE": SettingSource(value="320k", source="test"),
             }
             apply_settings(resolved)
-            assert getattr(config_module, "MP3_BITRATE") == "320k"
+            assert config_module.MP3_BITRATE == "320k"
         finally:
             config_module.MP3_BITRATE = original
 

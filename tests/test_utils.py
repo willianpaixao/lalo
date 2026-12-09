@@ -173,9 +173,11 @@ class TestValidateFileExists:
 
     def test_directory_raises_error(self):
         """Test that directory path raises error."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with pytest.raises(InvalidFilePathError, match="Path is not a file"):
-                validate_file_exists(tmpdir)
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            pytest.raises(InvalidFilePathError, match="Path is not a file"),
+        ):
+            validate_file_exists(tmpdir)
 
 
 class TestComputeFileHash:

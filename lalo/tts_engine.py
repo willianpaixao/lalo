@@ -406,6 +406,6 @@ class TTSEngine:
                 # device.index might be None for "cuda" without explicit number
                 device_idx = device.index if device.index is not None else 0
                 torch.cuda.synchronize(device_idx)  # type: ignore[arg-type]
-        except Exception as e:
-            # Log warning but don't raise - cache clearing is best-effort
+        except Exception as e:  # noqa: BLE001 - cache clearing is best-effort
+            # Log warning but don't raise
             logger.debug("Failed to clear CUDA cache", error=str(e))

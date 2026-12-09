@@ -104,16 +104,20 @@ class TestAudioExport:
     def test_mp3_export_without_ffmpeg_raises_ffmpeg_error(self, tmp_path):
         manager = AudioManager(sample_rate=24000)
         audio = np.zeros(2400, dtype=np.float32)
-        with mock.patch("pydub.AudioSegment.export", side_effect=FileNotFoundError("ffmpeg")):
-            with pytest.raises(FFmpegNotFoundError):
-                manager.export_mp3(audio, tmp_path / "out.mp3")
+        with (
+            mock.patch("pydub.AudioSegment.export", side_effect=FileNotFoundError("ffmpeg")),
+            pytest.raises(FFmpegNotFoundError),
+        ):
+            manager.export_mp3(audio, tmp_path / "out.mp3")
 
     def test_streaming_mp3_finalize_without_ffmpeg_raises_ffmpeg_error(self, tmp_path):
         writer = StreamingAudioWriter(tmp_path / "out.mp3", format="mp3", sample_rate=24000)
         writer.write_chapter(np.zeros(2400, dtype=np.float32), "Ch 1", 1)
-        with mock.patch("pydub.AudioSegment.export", side_effect=FileNotFoundError("ffmpeg")):
-            with pytest.raises(FFmpegNotFoundError):
-                writer.finalize()
+        with (
+            mock.patch("pydub.AudioSegment.export", side_effect=FileNotFoundError("ffmpeg")),
+            pytest.raises(FFmpegNotFoundError),
+        ):
+            writer.finalize()
         writer.cleanup()
 
     def test_write_chapter_resamples_to_writer_rate(self, tmp_path):
@@ -154,9 +158,9 @@ class TestAudioExport:
             mock.patch("pydub.AudioSegment.export"),
             mock.patch("subprocess.run", side_effect=error),
             mock.patch("tempfile.NamedTemporaryFile", side_effect=tracking_ntf),
+            pytest.raises(Exception, match="boom"),
         ):
-            with pytest.raises(Exception, match="boom"):
-                manager.export_m4b([np.zeros(2400, dtype=np.float32)], ["Ch 1"], output)
+            manager.export_m4b([np.zeros(2400, dtype=np.float32)], ["Ch 1"], output)
 
         assert not output.with_suffix(".temp.m4a").exists()
         assert created and not created[0].exists()

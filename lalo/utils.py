@@ -42,7 +42,7 @@ def detect_language(text: str) -> str:
         # Default to English for unsupported languages
         return "English"
 
-    except Exception:
+    except langdetect.LangDetectException:
         # If detection fails, default to English
         return "English"
 

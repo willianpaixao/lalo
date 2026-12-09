@@ -191,7 +191,7 @@ class TestConvertParallel:
                 "convert",
                 str(grimms_fairy_tales_epub),
                 "--chapters",
-                "28"  # THE OLD MAN AND HIS GRANDSON (255 words)
+                "28",  # THE OLD MAN AND HIS GRANDSON (255 words)
                 "--output",
                 str(output_file),
                 "--format",

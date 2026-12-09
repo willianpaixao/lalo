@@ -85,6 +85,7 @@ def setup_logging(
     )
 
     # Build renderers
+    console_renderer: structlog.typing.Processor
     if log_format == "json":
         console_renderer = structlog.processors.JSONRenderer()
     else:
@@ -99,6 +100,7 @@ def setup_logging(
 
     # Console handler — uses RichHandler when text mode so Rich's live
     # rendering doesn't clash with log lines, plain StreamHandler for JSON.
+    console_handler: logging.Handler
     if log_format == "json":
         console_handler = logging.StreamHandler()
     else:
@@ -125,6 +127,7 @@ def setup_logging(
         file_path = Path(log_file)
         file_path.parent.mkdir(parents=True, exist_ok=True)
 
+        file_renderer: structlog.typing.Processor
         if log_format == "json":
             file_renderer = structlog.processors.JSONRenderer()
         else:

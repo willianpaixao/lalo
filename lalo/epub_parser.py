@@ -123,7 +123,12 @@ def extract_chapters(book: epub.EpubBook, normalize_urls: bool = True) -> list[C
 
     for item in items:
         # Get HTML content
-        html_content = item.get_content().decode("utf-8", errors="ignore")
+        raw_content = item.get_content()
+        html_content = (
+            raw_content.decode("utf-8", errors="ignore")
+            if isinstance(raw_content, bytes)
+            else raw_content
+        )
 
         # Clean HTML and extract text
         text_content = clean_html(html_content)
@@ -206,14 +211,14 @@ def parse_epub(file_path: str, normalize_urls: bool = True) -> Book:
         book = epub.read_epub(str(path))
 
         # Extract metadata
-        title = book.get_metadata("DC", "title")
-        title = title[0][0] if title else path.stem
+        title_meta = book.get_metadata("DC", "title")
+        title: str = title_meta[0][0] if title_meta else path.stem
 
-        author = book.get_metadata("DC", "creator")
-        author = author[0][0] if author else "Unknown Author"
+        author_meta = book.get_metadata("DC", "creator")
+        author: str = author_meta[0][0] if author_meta else "Unknown Author"
 
-        language = book.get_metadata("DC", "language")
-        language = language[0][0] if language else None
+        language_meta = book.get_metadata("DC", "language")
+        language: str | None = language_meta[0][0] if language_meta else None
 
         # Extract chapters with URL normalization
         chapters = extract_chapters(book, normalize_urls=normalize_urls)

@@ -111,7 +111,7 @@ class TestAudioExceptions:
 
     def test_audio_export_error(self):
         """Test AudioExportError message."""
-        original_error = IOError("Disk full")
+        original_error = OSError("Disk full")
         error = AudioExportError("mp3", "/path/to/output.mp3", original_error)
         message = str(error)
 
@@ -224,7 +224,7 @@ class TestExceptionDetails:
 
     def test_audio_export_error_has_details(self):
         """Test that AudioExportError stores format and path."""
-        original = IOError("Write failed")
+        original = OSError("Write failed")
         error = AudioExportError("mp3", "/output.mp3", original)
 
         message = str(error)

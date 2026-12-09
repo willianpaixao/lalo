@@ -119,6 +119,7 @@ markers = [
 
 [tool.coverage.run]
 source = ["lalo"]
+relative_files = true
 omit = ["*/tests/*"]
 
 [tool.coverage.report]

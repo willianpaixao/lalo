@@ -4,7 +4,7 @@ Integration tests for EPUB parsing to chapter extraction.
 Tests the flow: EPUB file → Parser → Chapters
 """
 
-from lalo.epub_parser import parse_epub, get_chapter_summary
+from lalo.epub_parser import get_chapter_summary, parse_epub
 from lalo.utils import parse_chapter_selection, sanitize_filename
 
 

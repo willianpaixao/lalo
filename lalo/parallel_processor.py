@@ -6,7 +6,7 @@ simultaneously for significant speedup
 """
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from typing import Any
 
@@ -79,7 +79,7 @@ class GPUManager:
                 total_mb=int(total_vram / (1024 * 1024)),
             )
             return int(available_vram_mb)
-        except Exception as e:
+        except (RuntimeError, AssertionError, ValueError) as e:
             logger.warning("Could not get VRAM", device=device, error=str(e))
             return 0
 
@@ -214,7 +214,7 @@ class ChapterWorker:
                                     allocated_mb=int(allocated_mb),
                                     reserved_mb=int(reserved_mb),
                                 )
-                    except Exception as mem_error:
+                    except (RuntimeError, AssertionError, ValueError) as mem_error:
                         logger.debug(
                             "Failed to log GPU memory",
                             worker_id=self.worker_id,
@@ -271,13 +271,13 @@ class ChapterWorker:
                                         allocated_mb=int(allocated_mb),
                                         reserved_mb=int(reserved_mb),
                                     )
-                        except Exception as mem_error:
+                        except (RuntimeError, AssertionError, ValueError) as mem_error:
                             logger.debug(
                                 "Failed to log GPU memory",
                                 worker_id=self.worker_id,
                                 error=str(mem_error),
                             )
-                except Exception as cleanup_error:
+                except Exception as cleanup_error:  # noqa: BLE001 - cleanup is best-effort
                     logger.warning(
                         "Failed to clean up GPU memory",
                         worker_id=self.worker_id,
@@ -432,7 +432,7 @@ class ParallelChapterProcessor:
     def process_chapters(
         self,
         chapters: list[Any],
-        language: str,
+        language: str | Sequence[str],
         speaker: str,
         instruct: str | None = None,
         progress_callback: Callable[[int, int, int], None] | None = None,
@@ -447,7 +447,8 @@ class ParallelChapterProcessor:
 
         Args:
             chapters: List of chapter objects
-            language: Language for TTS
+            language: Language for TTS: one language for every chapter, or a
+                sequence with one language per chapter, in chapter order
             speaker: Speaker name
             instruct: Optional voice instructions
             progress_callback: Optional callback(chapter_idx, current_chunk, total_chunks)
@@ -463,7 +464,18 @@ class ParallelChapterProcessor:
                 run of completed chapters.
             ProcessingInterruptedError: If ``should_stop()`` returned True.
                 ``partial_results`` holds the leading run of completed chapters.
+            ValueError: If ``language`` is a sequence whose length differs from
+                ``chapters``.
         """
+        if isinstance(language, str):
+            chapter_languages = [language] * len(chapters)
+        else:
+            chapter_languages = list(language)
+            if len(chapter_languages) != len(chapters):
+                raise ValueError(
+                    f"Got {len(chapter_languages)} languages for {len(chapters)} chapters"
+                )
+
         if not self.should_use_parallel(len(chapters)):
             # Fallback to sequential processing
             logger.info("Falling back to sequential processing")
@@ -482,12 +494,15 @@ class ParallelChapterProcessor:
             def run_chapter(
                 worker: ChapterWorker,
                 chapter: Any,
+                chapter_language: str,
                 callback: Callable[[int, int], None] | None,
             ) -> tuple[np.ndarray, int] | None:
                 if halt.is_set() or (should_stop is not None and should_stop()):
                     return None  # Skipped: processing is stopping
                 try:
-                    return worker.process_chapter(chapter, language, speaker, instruct, callback)
+                    return worker.process_chapter(
+                        chapter, chapter_language, speaker, instruct, callback
+                    )
                 except Exception:
                     halt.set()
                     raise
@@ -513,7 +528,11 @@ class ParallelChapterProcessor:
 
                     # Submit chapter to worker
                     future = executor.submit(
-                        run_chapter, worker, chapter, chapter_progress_callback
+                        run_chapter,
+                        worker,
+                        chapter,
+                        chapter_languages[idx],
+                        chapter_progress_callback,
                     )
                     future_to_idx[future] = idx
 
@@ -534,7 +553,7 @@ class ParallelChapterProcessor:
                                 continue  # Skipped because processing is stopping
                             results[idx] = result
                             logger.debug("Chapter completed", chapter_idx=idx)
-                        except Exception as e:
+                        except Exception as e:  # noqa: BLE001 - recorded and re-raised as TTSError
                             logger.error("Chapter failed", chapter_idx=idx, error=str(e))
                             if failure is None:
                                 failure = (idx, e)
@@ -610,7 +629,7 @@ class ParallelChapterProcessor:
         for worker in self.workers:
             try:
                 worker.cleanup()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - one bad worker must not block the rest
                 logger.warning(
                     "Error cleaning up worker",
                     worker_id=worker.worker_id,

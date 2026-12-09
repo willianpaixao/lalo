@@ -64,7 +64,7 @@ lalo convert test.epub --new-option
 - [ ] I have commented my code, particularly in hard-to-understand areas
 - [ ] My changes generate no new warnings
 - [ ] I have run `ruff check --fix` and `ruff format`
-- [ ] I have run `mypy lalo/` with no errors
+- [ ] I have run `mypy lalo/` and `pyright lalo/` with no errors
 - [ ] My commits follow the [conventional commits](https://www.conventionalcommits.org/) format
 
 ### Testing

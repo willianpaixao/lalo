@@ -541,7 +541,8 @@ Options:
   -i, --instruct TEXT           Voice control instruction
   --streaming                   Enable streaming mode (incremental saving)
   --parallel / --no-parallel    Enable parallel chapter processing (default: auto-detect GPUs)
-  --max-parallel INTEGER        Maximum parallel chapters (default: auto-detect)
+  --max-parallel INTEGER        Maximum parallel chapters (default: parallel.max_chapters or
+                                LALO_MAX_PARALLEL, else auto-detect based on available GPUs)
   --no-resume                   Ignore existing checkpoint and start fresh
   --help                        Show this message and exit
 ```

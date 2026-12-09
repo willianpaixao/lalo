@@ -9,14 +9,10 @@ and more informative error messages.
 class LaloError(Exception):
     """Base exception for all Lalo errors."""
 
-    pass
-
 
 # EPUB-related exceptions
 class EPUBError(LaloError):
     """Base exception for EPUB-related errors."""
-
-    pass
 
 
 class EPUBNotFoundError(EPUBError):
@@ -62,8 +58,6 @@ class EPUBNoChaptersError(EPUBError):
 # TTS-related exceptions
 class TTSError(LaloError):
     """Base exception for TTS-related errors."""
-
-    pass
 
 
 class GPUNotAvailableError(TTSError):
@@ -134,8 +128,6 @@ class ProcessingInterruptedError(TTSError):
 class AudioError(LaloError):
     """Base exception for audio-related errors."""
 
-    pass
-
 
 class AudioExportError(AudioError):
     """Raised when audio export fails."""
@@ -185,8 +177,6 @@ class FFmpegNotFoundError(AudioError):
 class ValidationError(LaloError):
     """Base exception for validation errors."""
 
-    pass
-
 
 class InvalidChapterSelectionError(ValidationError):
     """Raised when chapter selection is invalid."""
@@ -209,8 +199,6 @@ class InvalidFilePathError(ValidationError):
 # Checkpoint exceptions
 class CheckpointError(LaloError):
     """Base exception for checkpoint/resume errors."""
-
-    pass
 
 
 class CheckpointCorruptedError(CheckpointError):

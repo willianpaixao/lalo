@@ -118,18 +118,17 @@ def output_dir(tmp_path, request):
 @pytest.fixture(autouse=True)
 def check_gpu_marker(request):
     """Skip tests marked with @pytest.mark.gpu if no GPU available."""
-    if request.node.get_closest_marker("gpu"):
-        if not torch.cuda.is_available():
-            pytest.skip("GPU required for this test (CUDA not available)")
+    if request.node.get_closest_marker("gpu") and not torch.cuda.is_available():
+        pytest.skip("GPU required for this test (CUDA not available)")
 
 
 @pytest.fixture(autouse=True)
 def check_extended_marker(request):
     """Skip tests marked with @pytest.mark.extended unless --extended is used."""
-    if request.node.get_closest_marker("extended"):
-        # Check if --extended flag is set
-        if not request.config.getoption("--extended", default=False):
-            pytest.skip("Extended tests disabled by default (use --extended to enable)")
+    if request.node.get_closest_marker("extended") and not request.config.getoption(
+        "--extended", default=False
+    ):
+        pytest.skip("Extended tests disabled by default (use --extended to enable)")
 
 
 @pytest.fixture(scope="session")

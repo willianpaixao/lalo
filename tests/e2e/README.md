@@ -1,6 +1,6 @@
 # End-to-End Testing Suite for Lalo
 
-This directory contains comprehensive end-to-end (E2E) tests for the Lalo EPUB to Audiobook converter.
+This directory contains comprehensive end-to-end (E2E) tests for the Lalo EPUB to Audiobook converter. For unit tests, coverage and general troubleshooting, see the [Testing Guide](../../docs/TESTING.md).
 
 ## Overview
 
@@ -17,21 +17,23 @@ The E2E test suite validates the complete conversion pipeline using:
 | File | Description | Test Count | Default Time | Extended Time |
 |------|-------------|------------|--------------|---------------|
 | `test_e2e_cli_basic.py` | CLI commands (version, help, speakers, languages, inspect) | 10 | ~7s | ~7s |
-| `test_e2e_convert_formats.py` | Output formats (mp3, wav, m4b), chapter markers | 7 | ~1-2min | ~3-4min |
-| `test_e2e_convert_modes.py` | Streaming vs non-streaming, chapter selection | 12 | ~2-3min | ~4-6min |
-| `test_e2e_convert_parallel.py` | Parallel vs sequential processing | 8 | ~2-3min | ~4-6min |
-| `test_e2e_error_handling.py` | Error scenarios and edge cases | 11 | ~1-2min | ~1-2min |
+| `test_e2e_convert_formats.py` | Output formats (mp3, wav, m4b), chapter markers | 6 | ~1-2min | ~3-4min |
+| `test_e2e_convert_modes.py` | Streaming vs non-streaming, chapter selection | 11 | ~2-3min | ~4-6min |
+| `test_e2e_convert_parallel.py` | Parallel vs sequential processing | 7 | ~2-3min | ~4-6min |
+| `test_e2e_error_handling.py` | Error scenarios and edge cases | 14 | ~1-2min | ~1-2min |
 | `test_e2e_languages.py` | Multi-language support (Portuguese) | 3 | ~1min | ~1min |
 
 **Total**: 51 tests
-- **Default mode** (~35 tests): ~5-10 minutes (extended tests skipped)
-- **Extended mode** (51 tests): ~15-20 minutes (all tests including Romeo & Juliet)
+- **Default mode** (39 tests): ~5-10 minutes (the 12 tests marked `extended` are skipped)
+- **Extended mode** (51 tests): ~15-20 minutes (`--extended` adds the 12 extended tests)
+
+`test_e2e_cli_basic.py` and `TestErrorHandling` in `test_e2e_error_handling.py` run without a GPU. Every other test is marked `gpu` and is skipped when CUDA is not available.
 
 ### Test EPUBs
 
 Located in `fixtures/epubs/`:
 
-- **pg1513-images-3.epub** - Romeo and Juliet (10 chapters, ~27k words) **[Extended tests only]**
+- **pg1513-images-3.epub** - Romeo and Juliet (10 chapters, ~27k words), the default book for format, mode, parallel and error tests. All 12 extended tests use it, and so do 19 default tests.
 - **pg2591-images-3.epub** - Grimm's Fairy Tales (65 chapters, ~100k words)
 - **pg2701-images-3.epub** - Moby Dick (12 chapters, ~213k words)
 - **pg54829-images-3.epub** - Memórias Póstumas de Brás Cubas (5 chapters, ~63k words, Portuguese)
@@ -41,30 +43,30 @@ Located in `fixtures/epubs/`:
 ### Prerequisites
 
 ```bash
-# 1. Install dependencies
-pip install -e ".[dev]"
+# 1. Install Lalo with the development tools
+uv sync --extra dev
 
 # 2. Install system dependencies
 sudo apt-get install ffmpeg
 
 # 3. Ensure GPU is available
-python -c "import torch; print(f'CUDA available: {torch.cuda.is_available()}')"
+uv run python -c "import torch; print(f'CUDA available: {torch.cuda.is_available()}')"
 ```
 
 ### Running All E2E Tests
 
 ```bash
-# Run default E2E tests (requires GPU, ~5-10 minutes, extended tests skipped)
-pytest tests/e2e/ -v -m gpu
+# Run default E2E tests (~5-10 minutes with a GPU, extended tests skipped)
+uv run pytest tests/e2e/
 
-# Run extended E2E tests (requires GPU, ~15-20 minutes, all tests including Romeo)
-pytest tests/e2e/ --extended -v -m gpu
+# Run extended E2E tests (~15-20 minutes with a GPU)
+uv run pytest tests/e2e/ --extended
 
-# Run with coverage
-pytest tests/e2e/ -v -m gpu --cov=lalo
+# Run only the tests that need a GPU
+uv run pytest tests/e2e/ -m gpu
 
 # Keep test outputs for inspection
-pytest tests/e2e/ -v -m gpu --keep-outputs
+uv run pytest tests/e2e/ -v -m gpu --keep-outputs
 # Outputs saved to: tests/output/<test_name>/
 ```
 
@@ -72,38 +74,43 @@ pytest tests/e2e/ -v -m gpu --keep-outputs
 
 ```bash
 # Basic CLI tests (no GPU required)
-pytest tests/e2e/test_e2e_cli_basic.py -v
+uv run pytest tests/e2e/test_e2e_cli_basic.py -v
 
 # Format conversion tests
-pytest tests/e2e/test_e2e_convert_formats.py -v -m gpu
+uv run pytest tests/e2e/test_e2e_convert_formats.py -v -m gpu
 
 # Streaming mode tests
-pytest tests/e2e/test_e2e_convert_modes.py -v -m gpu
+uv run pytest tests/e2e/test_e2e_convert_modes.py -v -m gpu
 
 # Parallel processing tests
-pytest tests/e2e/test_e2e_convert_parallel.py -v -m gpu
+uv run pytest tests/e2e/test_e2e_convert_parallel.py -v -m gpu
 
 # Error handling tests
-pytest tests/e2e/test_e2e_error_handling.py -v
+uv run pytest tests/e2e/test_e2e_error_handling.py -v
+
+# Language tests
+uv run pytest tests/e2e/test_e2e_languages.py -v -m gpu
 ```
+
+Every run prints a coverage report for `lalo`, because `pyproject.toml` sets `--cov=lalo` in `addopts`.
 
 ### Running Specific Tests
 
 ```bash
 # Run single test
-pytest tests/e2e/test_e2e_convert_formats.py::TestConvertFormats::test_convert_to_mp3 -v -m gpu
+uv run pytest tests/e2e/test_e2e_convert_formats.py::TestConvertFormats::test_convert_to_mp3 -v -m gpu
 
 # Run tests matching pattern
-pytest tests/e2e/ -k "streaming" -v -m gpu
+uv run pytest tests/e2e/ -k "streaming" -v -m gpu
 
 # Run slow tests only
-pytest tests/e2e/ -m "gpu and slow" -v
+uv run pytest tests/e2e/ -m "gpu and slow" -v
 
 # Run only extended tests
-pytest tests/e2e/ --extended -m "gpu and extended" -v
+uv run pytest tests/e2e/ --extended -m "gpu and extended" -v
 
 # Exclude extended tests (same as default)
-pytest tests/e2e/ -m "gpu and not extended" -v
+uv run pytest tests/e2e/ -m "gpu and not extended" -v
 ```
 
 ### Test Markers
@@ -233,22 +240,20 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - name: Run tests (exclude E2E/GPU tests)
+      - name: Run tests with pytest
         run: |
-          # Exclude E2E tests and skip GPU-marked tests
-          pytest tests/ -v --cov=lalo \
-            --ignore=tests/e2e \
-            -m "not gpu"
+          # Exclude E2E tests (require GPU)
+          uv run pytest tests/ -v --cov=lalo --cov-report=xml --cov-report=term-missing --ignore=tests/e2e -m "not gpu"
 ```
 
 ### Local Development Workflow
 
 ```bash
 # Before committing
-pytest tests/e2e/test_e2e_cli_basic.py -v  # Quick smoke test (no GPU)
+uv run pytest tests/e2e/test_e2e_cli_basic.py -v  # Quick smoke test (no GPU)
 
 # Before releasing
-pytest tests/e2e/test_e2e_*.py -v -m gpu --keep-outputs  # Full E2E suite
+uv run pytest tests/e2e/ --extended --keep-outputs  # Full E2E suite
 
 # Check outputs
 ls tests/output/  # Inspect generated audio files
@@ -260,10 +265,10 @@ ls tests/output/  # Inspect generated audio files
 
 ```bash
 # Check CUDA availability
-python -c "import torch; print(torch.cuda.is_available())"
+uv run python -c "import torch; print(torch.cuda.is_available())"
 
 # Tests will be skipped if no GPU
-pytest tests/e2e/test_e2e_convert_formats.py -v
+uv run pytest tests/e2e/test_e2e_convert_formats.py -v
 # Output: SKIPPED [1] ... GPU required for this test (CUDA not available)
 ```
 
@@ -282,15 +287,15 @@ ffprobe -version
 
 If GPU runs out of memory:
 
-1. Reduce parallel workers: `--max-parallel 1`
+1. Process one chapter at a time: `LALO_MAX_PARALLEL=1 uv run pytest tests/e2e/ -m gpu`. Tests that pass `--max-parallel` themselves keep their own value.
 2. Use smaller EPUB (Romeo & Juliet instead of Moby Dick)
-3. Close other GPU applications
+3. Close other GPU applications (`nvidia-smi` lists them)
 
 ### Keep Test Outputs
 
 ```bash
 # Save outputs for debugging
-pytest tests/e2e/test_e2e_*.py -v -m gpu --keep-outputs
+uv run pytest tests/e2e/ --keep-outputs
 
 # Outputs in tests/output/<test_name>/
 ls tests/output/
@@ -309,18 +314,24 @@ class TestMyFeature:
         """Test description."""
         output_file = output_dir / "output.mp3"
 
-        result = cli_runner.invoke(main, [
-            "convert",
-            str(romeo_juliet_epub),
-            "--chapters", "3",
-            "--output", str(output_file),
-        ])
+        result = cli_runner.invoke(
+            main,
+            [
+                "convert",
+                str(romeo_juliet_epub),
+                "--chapters",
+                "3",
+                "--output",
+                str(output_file),
+            ],
+        )
 
         assert result.exit_code == 0
         assert output_file.exists()
 
         # Validate audio
         from tests.e2e.utils import validate_audio_file
+
         audio_info = validate_audio_file(output_file, "mp3")
         assert audio_info["duration"] > 0
 ```
@@ -331,19 +342,23 @@ class TestMyFeature:
 - `romeo_juliet_epub` - Small/medium EPUB (10 chapters)
 - `grimms_fairy_tales_epub` - Large EPUB (65 chapters)
 - `moby_dick_epub` - Very large EPUB (213k words)
-- `output_dir` - Temporary output directory (auto-cleanup)
+- `portuguese_epub` - Portuguese EPUB (5 chapters)
+- `epub_fixtures_dir` - Path to `fixtures/epubs/`
+- `output_dir` - pytest's temporary directory, or `tests/output/<test_name>/` with `--keep-outputs`
 - `check_ffmpeg` - Ensure ffmpeg available (auto-skip if missing)
+
+Two autouse fixtures skip tests marked `gpu` when CUDA is not available, and tests marked `extended` unless `--extended` is passed.
 
 ### Utility Functions
 
 ```python
 from tests.e2e.utils import (
-    validate_audio_file,      # Get audio properties
-    check_audio_quality,       # Check for silence/clipping
-    validate_m4b_chapters,     # Validate chapter markers
-    get_audio_duration,        # Get duration only
-    estimate_expected_duration, # Estimate from text
-    parse_cli_output,          # Parse CLI output
+    validate_audio_file,  # Get audio properties
+    check_audio_quality,  # Check for silence/clipping
+    validate_m4b_chapters,  # Validate chapter markers
+    get_audio_duration,  # Get duration only
+    estimate_expected_duration,  # Estimate from text
+    parse_cli_output,  # Parse CLI output
 )
 ```
 

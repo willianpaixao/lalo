@@ -145,27 +145,27 @@ class TestCheckpointManager:
     def _make_checkpoint_data(self, **overrides) -> CheckpointData:
         """Helper to create a CheckpointData with sensible defaults."""
         now = datetime.now(UTC).isoformat()
-        defaults = dict(
-            version=CHECKPOINT_SCHEMA_VERSION,
-            epub_file=str(self.epub_path),
-            epub_hash=self.epub_hash,
-            output_path=str(self.output_path),
-            format="mp3",
-            speaker="Aiden",
-            language="Auto",
-            instruct=None,
-            streaming=True,
-            parallel=False,
-            total_chapters=5,
-            selected_chapters=[1, 2, 3, 4, 5],
-            completed_chapters=[],
-            chapter_audio_dir=str(self.mgr.get_audio_cache_dir(self.epub_hash)),
-            model_name="Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
-            sample_rate=24000,
-            started_at=now,
-            updated_at=now,
-            completed_titles=[],
-        )
+        defaults = {
+            "version": CHECKPOINT_SCHEMA_VERSION,
+            "epub_file": str(self.epub_path),
+            "epub_hash": self.epub_hash,
+            "output_path": str(self.output_path),
+            "format": "mp3",
+            "speaker": "Aiden",
+            "language": "Auto",
+            "instruct": None,
+            "streaming": True,
+            "parallel": False,
+            "total_chapters": 5,
+            "selected_chapters": [1, 2, 3, 4, 5],
+            "completed_chapters": [],
+            "chapter_audio_dir": str(self.mgr.get_audio_cache_dir(self.epub_hash)),
+            "model_name": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+            "sample_rate": 24000,
+            "started_at": now,
+            "updated_at": now,
+            "completed_titles": [],
+        }
         defaults.update(overrides)
         return CheckpointData(**defaults)
 

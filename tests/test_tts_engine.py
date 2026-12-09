@@ -24,9 +24,11 @@ class TestTextChunking:
         """Set up test fixtures."""
         # We'll test chunking without initializing the full engine
         # by creating a mock engine and calling _chunk_text directly
-        with patch("lalo.tts_engine.torch.cuda.is_available", return_value=True):
-            with patch("lalo.tts_engine.TTSEngine._load_model"):
-                self.engine = TTSEngine()
+        with (
+            patch("lalo.tts_engine.torch.cuda.is_available", return_value=True),
+            patch("lalo.tts_engine.TTSEngine._load_model"),
+        ):
+            self.engine = TTSEngine()
 
     def test_short_text_no_chunking(self):
         """Test that short text is not chunked."""
@@ -246,11 +248,13 @@ class TestTTSGeneration:
 
     def setup_method(self):
         """Set up test fixtures."""
-        with patch("lalo.tts_engine.torch.cuda.is_available", return_value=True):
-            with patch("lalo.tts_engine.Qwen3TTSModel.from_pretrained") as mock_model:
-                self.mock_model_instance = Mock()
-                mock_model.return_value = self.mock_model_instance
-                self.engine = TTSEngine()
+        with (
+            patch("lalo.tts_engine.torch.cuda.is_available", return_value=True),
+            patch("lalo.tts_engine.Qwen3TTSModel.from_pretrained") as mock_model,
+        ):
+            self.mock_model_instance = Mock()
+            mock_model.return_value = self.mock_model_instance
+            self.engine = TTSEngine()
 
     def test_unsupported_language_raises_error(self):
         """Test that unsupported language raises error."""
@@ -431,7 +435,7 @@ class TestTTSGeneration:
         # Return as batch (list of lists)
         self.mock_model_instance.generate_custom_voice.return_value = ([[chunk1], [chunk2]], 24000)
 
-        audio, sr = self.engine.generate(
+        audio, _sr = self.engine.generate(
             text=text,
             language="English",
             speaker="Ryan",
@@ -447,9 +451,11 @@ class TestTTSEngineHelpers:
 
     def setup_method(self):
         """Set up test fixtures."""
-        with patch("lalo.tts_engine.torch.cuda.is_available", return_value=True):
-            with patch("lalo.tts_engine.Qwen3TTSModel.from_pretrained"):
-                self.engine = TTSEngine()
+        with (
+            patch("lalo.tts_engine.torch.cuda.is_available", return_value=True),
+            patch("lalo.tts_engine.Qwen3TTSModel.from_pretrained"),
+        ):
+            self.engine = TTSEngine()
 
     def test_get_supported_speakers(self):
         """Test getting list of supported speakers."""

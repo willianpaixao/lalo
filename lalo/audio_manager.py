@@ -249,31 +249,31 @@ class AudioManager:
         # Create chapter metadata file for ffmpeg
         import tempfile
 
-        metadata_file = tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False)
-        metadata_file.write(";FFMETADATA1\n")
-        metadata_file.write(
-            f"title={book_metadata.get('title', 'Audiobook') if book_metadata else 'Audiobook'}\n"
-        )
-        metadata_file.write(f"artist={book_metadata.get('author', '') if book_metadata else ''}\n")
-        metadata_file.write("genre=Audiobook\n")
-        metadata_file.write("\n")
-
-        # Add chapters to metadata
-        for marker in chapter_markers:
-            metadata_file.write("[CHAPTER]\n")
-            metadata_file.write("TIMEBASE=1/1000\n")
-            metadata_file.write(f"START={marker['start_time']}\n")
-            # Calculate end time (next chapter start or end of audio)
-            idx = chapter_markers.index(marker)
-            if idx < len(chapter_markers) - 1:
-                end_time = chapter_markers[idx + 1]["start_time"]
-            else:
-                end_time = current_time_ms
-            metadata_file.write(f"END={end_time}\n")
-            metadata_file.write(f"title={marker['title']}\n")
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as metadata_file:
+            metadata_file.write(";FFMETADATA1\n")
+            metadata_file.write(
+                f"title={book_metadata.get('title', 'Audiobook') if book_metadata else 'Audiobook'}\n"
+            )
+            metadata_file.write(
+                f"artist={book_metadata.get('author', '') if book_metadata else ''}\n"
+            )
+            metadata_file.write("genre=Audiobook\n")
             metadata_file.write("\n")
 
-        metadata_file.close()
+            # Add chapters to metadata
+            for marker in chapter_markers:
+                metadata_file.write("[CHAPTER]\n")
+                metadata_file.write("TIMEBASE=1/1000\n")
+                metadata_file.write(f"START={marker['start_time']}\n")
+                # Calculate end time (next chapter start or end of audio)
+                idx = chapter_markers.index(marker)
+                if idx < len(chapter_markers) - 1:
+                    end_time = chapter_markers[idx + 1]["start_time"]
+                else:
+                    end_time = current_time_ms
+                metadata_file.write(f"END={end_time}\n")
+                metadata_file.write(f"title={marker['title']}\n")
+                metadata_file.write("\n")
 
         # Export to temporary M4A without chapters first
         temp_m4a_no_chapters = output_path.with_suffix(".temp.m4a")

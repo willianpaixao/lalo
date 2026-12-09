@@ -15,8 +15,8 @@ particularly useful when converting ebooks to audiobooks.  Handles:
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from enum import Enum
-from typing import Callable, Optional, Union
 
 import num2words
 import structlog
@@ -128,15 +128,15 @@ STANDALONE_YEAR_PATTERN = re.compile(
 
 
 def _num2words_safe(
-    value: int | float,
+    value: float,
     lang: str = "en",
-    **kwargs: str,
+    to: str = "cardinal",
 ) -> str:
     """Call num2words with a fallback to English on unsupported languages."""
     try:
-        return str(num2words.num2words(value, lang=lang, **kwargs))
+        return str(num2words.num2words(value, lang=lang, to=to))
     except (NotImplementedError, OverflowError):
-        return str(num2words.num2words(value, lang="en", **kwargs))
+        return str(num2words.num2words(value, lang="en", to=to))
 
 
 def normalize_dates(text: str, language: str = "English") -> str:
@@ -605,7 +605,7 @@ def _replace_url_remove(url: str) -> str:
     return ""
 
 
-def _replace_url_custom(url: str, replacement: Union[str, Callable[[str], str]]) -> str:
+def _replace_url_custom(url: str, replacement: str | Callable[[str], str]) -> str:
     """Replace URL using custom logic.
 
     Args:
@@ -630,8 +630,8 @@ def _replace_url_custom(url: str, replacement: Union[str, Callable[[str], str]])
 
 def normalize_urls(
     text: str,
-    strategy: Union[str, URLReplacementStrategy] = URLReplacementStrategy.GENERIC,
-    custom_replacement: Optional[Union[str, Callable[[str], str]]] = None,
+    strategy: str | URLReplacementStrategy = URLReplacementStrategy.GENERIC,
+    custom_replacement: str | Callable[[str], str] | None = None,
     link_text: str = "a link",
 ) -> str:
     """
@@ -717,8 +717,8 @@ def normalize_urls(
 def normalize_text_for_speech(
     text: str,
     language: str = "English",
-    url_strategy: Union[str, URLReplacementStrategy] = URLReplacementStrategy.GENERIC,
-    custom_url_replacement: Optional[Union[str, Callable[[str], str]]] = None,
+    url_strategy: str | URLReplacementStrategy = URLReplacementStrategy.GENERIC,
+    custom_url_replacement: str | Callable[[str], str] | None = None,
     link_text: str = "a link",
 ) -> str:
     """

@@ -37,8 +37,10 @@ SAMPLES: list[tuple[str, str, str]] = [
     (
         "number_integer",
         "The city had a population of 1,234,567 people.",
-        "The city had a population of one million two hundred thirty-four "
-        "thousand five hundred sixty-seven people.",
+        (
+            "The city had a population of one million two hundred thirty-four "
+            "thousand five hundred sixty-seven people."
+        ),
     ),
     (
         "number_decimal",
@@ -96,8 +98,10 @@ SAMPLES: list[tuple[str, str, str]] = [
     (
         "currency_usd",
         "The laptop costs $1,299.99 before tax.",
-        "The laptop costs one thousand two hundred ninety-nine dollars and "
-        "ninety-nine cents before tax.",
+        (
+            "The laptop costs one thousand two hundred ninety-nine dollars and "
+            "ninety-nine cents before tax."
+        ),
     ),
     (
         "currency_eur",
@@ -144,14 +148,18 @@ SAMPLES: list[tuple[str, str, str]] = [
     (
         "abbrev_latin",
         "Several species, e.g. wolves and bears, i.e. large predators, were observed etc.",
-        "Several species, for example wolves and bears, that is large "
-        "predators, were observed et cetera.",
+        (
+            "Several species, for example wolves and bears, that is large "
+            "predators, were observed et cetera."
+        ),
     ),
     (
         "abbrev_units",
         "The building is approx. 450 ft. tall and weighs 12,000 lb.",
-        "The building is approximately four hundred fifty feet tall and "
-        "weighs twelve thousand pounds.",
+        (
+            "The building is approximately four hundred fifty feet tall and "
+            "weighs twelve thousand pounds."
+        ),
     ),
     (
         "abbrev_address",
@@ -161,14 +169,18 @@ SAMPLES: list[tuple[str, str, str]] = [
     # Mixed / Real-world
     (
         "mixed_paragraph",
-        "On 2024-03-15, Dr. Chen published her findings: the experiment "
-        "showed a 23.7% improvement over the $1,200,000 baseline study from "
-        "Chapter XII. Contact research@university.edu for the full report.",
-        "On March fifteenth, twenty twenty-four, Doctor Chen published her "
-        "findings: the experiment showed a twenty-three point seven percent "
-        "improvement over the one million two hundred thousand dollar "
-        "baseline study from Chapter twelve. Contact research at university "
-        "dot edu for the full report.",
+        (
+            "On 2024-03-15, Dr. Chen published her findings: the experiment "
+            "showed a 23.7% improvement over the $1,200,000 baseline study from "
+            "Chapter XII. Contact research@university.edu for the full report."
+        ),
+        (
+            "On March fifteenth, twenty twenty-four, Doctor Chen published her "
+            "findings: the experiment showed a twenty-three point seven percent "
+            "improvement over the one million two hundred thousand dollar "
+            "baseline study from Chapter twelve. Contact research at university "
+            "dot edu for the full report."
+        ),
     ),
 ]
 
@@ -197,7 +209,7 @@ def main() -> None:
         print("Loading TTS engine...")
         engine = TTSEngine()
         print("TTS engine loaded.\n")
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - report and fall back to text-only output
         print(f"Cannot load TTS engine: {e}")
         print()
         print("The text samples have been written to:")
@@ -222,7 +234,7 @@ def main() -> None:
             sf.write(str(raw_path), raw_audio, sr)
             raw_dur = len(raw_audio) / sr
             print(f"        raw:        {raw_dur:.1f}s -> {raw_path.name}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - one failed sample must not stop the run
             print(f"        raw:        FAILED - {e}")
 
         # Normalized
@@ -236,7 +248,7 @@ def main() -> None:
             sf.write(str(norm_path), norm_audio, sr)
             norm_dur = len(norm_audio) / sr
             print(f"        normalized: {norm_dur:.1f}s -> {norm_path.name}")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - one failed sample must not stop the run
             print(f"        normalized: FAILED - {e}")
 
         print()

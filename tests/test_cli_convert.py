@@ -4,6 +4,7 @@ Tests for the ``lalo convert`` command flow, with the TTS model replaced by a fa
 
 import logging
 import signal
+from typing import ClassVar
 
 import numpy as np
 import pytest
@@ -142,6 +143,44 @@ class TestConvertChapterSelection:
         assert "This is a bug" not in result.output
 
 
+class _RecordingProcessor:
+    """Stands in for ParallelChapterProcessor: records max_parallel, then declines."""
+
+    seen: ClassVar[list[int | None]] = []
+
+    def __init__(self, max_parallel=None, **kwargs):
+        _RecordingProcessor.seen.append(max_parallel)
+
+    def should_use_parallel(self, num_chapters):
+        return False
+
+
+class TestConvertMaxParallel:
+    """--max-parallel falls back to the configured value instead of auto-detecting."""
+
+    @pytest.fixture(autouse=True)
+    def _processor(self, monkeypatch):
+        import lalo.config
+        import lalo.parallel_processor
+
+        _RecordingProcessor.seen = []
+        monkeypatch.setattr(
+            lalo.parallel_processor, "ParallelChapterProcessor", _RecordingProcessor
+        )
+        monkeypatch.setattr(lalo.config, "PARALLEL_PROCESSING_ENABLED", True)
+        monkeypatch.setattr(lalo.config, "MAX_PARALLEL_CHAPTERS", 1)
+
+    def test_configured_value_is_used_without_flag(self, convert_env):
+        result = _run([str(convert_env["epub"])])
+        assert result.exit_code == 0, result.output
+        assert _RecordingProcessor.seen == [1]
+
+    def test_flag_overrides_configured_value(self, convert_env):
+        result = _run([str(convert_env["epub"]), "--max-parallel", "3"])
+        assert result.exit_code == 0, result.output
+        assert _RecordingProcessor.seen == [3]
+
+
 def test_output_help_text_matches_default():
     runner = CliRunner()
     result = runner.invoke(cli_module.main, ["convert", "--help"])
@@ -151,7 +190,7 @@ def test_output_help_text_matches_default():
 
 def test_settings_logs_are_deferred_until_logging_is_configured(tmp_path, monkeypatch, capsys):
     """init_settings(defer_logs=True) queues events; flush emits them."""
-    import lalo.settings as settings
+    from lalo import settings
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
