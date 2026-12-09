@@ -76,8 +76,14 @@ jobs:
       - name: Install from PyPI (if tag release)
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          pip install lalo-tts
-          lalo --version
+          version="${GITHUB_REF_NAME#v}"
+          # PyPI's index can take a few minutes to list a new release
+          for attempt in 1 2 3 4 5; do
+            pip install "lalo-tts==${version}" && break
+            echo "lalo-tts ${version} not installable yet (attempt ${attempt}), retrying"
+            sleep 30
+          done
+          lalo --version | grep -F "${version}"
 
       - name: Install from Test PyPI (if manual release)
         if: github.event_name == 'workflow_dispatch'
