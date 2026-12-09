@@ -5,7 +5,7 @@ A command-line tool for converting EPUB files to audiobooks using
 Qwen3-TTS text-to-speech models.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __author__ = "Willian Paixao"
 __email__ = "willian@paixao.net"
 

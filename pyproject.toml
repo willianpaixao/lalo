@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lalo-tts"
-version = "0.1.0"
+version = "0.2.0"
 description = "EPUB to audiobook converter using Qwen3-TTS"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -23,6 +23,7 @@ classifiers = [
     "Natural Language :: English",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3 :: Only",
     "Topic :: Multimedia :: Sound/Audio :: Speech",
     "Topic :: Multimedia :: Sound/Audio :: Conversion",

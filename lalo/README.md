@@ -39,7 +39,7 @@ are the Hugging Face model download (`Qwen3TTSModel.from_pretrained`), the
 
 #### Package exports (`__init__.py`)
 
-- `__all__`: `DEFAULT_LANGUAGE`, `DEFAULT_SPEAKER`, `MODEL_NAME`, `SUPPORTED_FORMATS` (from `lalo.config`), `URLReplacementStrategy`, `normalize_text_for_speech`, `normalize_urls` (from `lalo.text_normalization`), `__version__` (`"0.1.0"`), `__author__`, `__email__`. [__init__.py:__all__]
+- `__all__`: `DEFAULT_LANGUAGE`, `DEFAULT_SPEAKER`, `MODEL_NAME`, `SUPPORTED_FORMATS` (from `lalo.config`), `URLReplacementStrategy`, `normalize_text_for_speech`, `normalize_urls` (from `lalo.text_normalization`), `__version__` (`"0.2.0"`), `__author__`, `__email__`. [__init__.py:__all__]
 
 #### Settings and configuration (`settings.py`, `config.py`)
 
